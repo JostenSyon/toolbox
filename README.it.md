@@ -1,0 +1,89 @@
+<p align="center"><img src="docs/img/icon.png" width="128" alt="Icona di Toolbox"></p>
+
+# Toolbox
+
+[English](README.md)
+
+Test rapidi dell'hardware e un modo per cambiare la board o lo schermo della tua R36S (o clone) **senza portare la scheda SD al computer**. Per le console con [ZyperOS](https://zyperos.com).
+
+La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scuro, il tono dello sfondo e gli angoli che hai scelto.
+
+<p align="center">
+  <img src="docs/img/shelf-dark.png" width="48%" alt="Toolbox nello scaffale Ports (scuro)">
+  <img src="docs/img/shelf-light.png" width="48%" alt="Toolbox nello scaffale Ports (chiaro)">
+</p>
+
+## Cosa fa
+
+| | |
+|---|---|
+| **LED** | Trova la luce e prova rosso, blu o entrambi. Alla fine il controllo torna al sistema. Il colore della tua luce (verde o blu) si salva in `r36s-boot.txt` (`zy_light=`), cosi' *LED Lights > Color* di ZyperOS lo mostra giusto. |
+| **Audio test** | Toni morbidi a sinistra, a destra, su entrambi gli altoparlanti, e una scala di frequenze. Volume basso, senza stressare le casse. |
+| **Screen test** | Tinte unite, sfumatura, barre colorate, griglia e scacchiera a un pixel. |
+| **Buttons test** | Croce, A/B/X/Y, spalle, FN, Select/Start e i due stick con i loro valori. Tieni premuto B per uscire. |
+| **Change panel / board** | Elenca gli schermi e le board che `r36s-boot.txt` puo' usare (R36S V21 e V30/V22, R36XX, motore, RGB20S, R46H e i cloni). Le scelte che non corrispondono alla tua console sono in grigio. |
+| **About** | Autore, versione e stile dell'icona nello scaffale (cartone, grigia o accent). |
+
+<p align="center">
+  <img src="docs/img/menu.png" width="48%" alt="Menu">
+  <img src="docs/img/led.png" width="48%" alt="LED">
+  <img src="docs/img/buttons.png" width="48%" alt="Buttons test (fatta sulla console)">
+  <img src="docs/img/board.png" width="48%" alt="Change board">
+</p>
+
+Altre: [menu scuro](docs/img/menu-dark.png), [screen test](docs/img/screen.png), [audio test](docs/img/audio.png), [about](docs/img/about.png).
+
+## Cambiare board o schermo
+
+Toolbox modifica solo le righe `zy_*` di `r36s-boot.txt` nella partizione di boot.
+
+- Per le scelte che corrispondono alla tua console chiede una semplice conferma.
+- Una scelta in grigio puo' impedire l'avvio della console: per confermarla devi tenere premuto A per 3 secondi. Fallo solo se stai cambiando un pezzo, o spostando la scheda su un altro dispositivo.
+- Accanto al file resta una copia dell'originale: `r36s-boot.txt.toolbox-orig` (la prima volta) e `r36s-boot.txt.toolbox-prev` (prima di ogni cambio). Per tornare indietro rimetti uno dei due come `r36s-boot.txt`.
+- La partizione di boot si apre in scrittura solo per il cambio, si controlla il risultato e si rimette in sola lettura.
+- Riavvia la console per applicare il cambio.
+
+## Installazione
+
+**Dallo R36S Store** (consigliato): apri lo store sulla console e installa *Toolbox*.
+
+**A mano:** scarica `toolbox-1.0.0.zip` dalla [release](https://github.com/JostenSyon/r36s-store/releases/tag/toolbox-v1.0.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
+
+Solo ZyperOS: altrove il launcher dice solo "Toolbox needs ZyperOS". Fatto e provato su una R36S; sugli altri dispositivi ZyperOS dovrebbe funzionare ma non e' stato provato.
+
+Le tue scelte (colori del LED, stile dell'icona) stanno in `toolbox/toolbox.cfg`.
+
+## Compilare
+
+```bash
+./build.sh
+```
+
+Compila il programma in Docker per la console (aarch64) e scrive `dist/toolbox-<versione>.zip`. Servono Docker e python3. Con gli stessi sorgenti lo zip e' sempre identico.
+
+Per provare la finestra sul computer (servono SDL2 e SDL2_ttf):
+
+```bash
+cc -O2 $(sdl2-config --cflags) -Isrc src/toolbox_ui.c -o /tmp/toolbox $(sdl2-config --libs) -lSDL2_ttf -lm
+TOOLBOX_FONTS=$HOME/fonts TOOLBOX_PAGE=menu TOOLBOX_SHOT=/tmp/menu.bmp /tmp/toolbox
+```
+
+I font sono quelli di ZyperOS, che non stanno in questo repository: metti `title.ttf` e `menu.ttf` (Lexend SemiBold e Regular) nella cartella indicata da `TOOLBOX_FONTS`.
+
+`TOOLBOX_PAGE` puo' essere `menu`, `buttons`, `screen`, `ledcolor`, `board`, `dtb`, `audio` o `about`; con `TOOLBOX_BOOT=<cartella con r36s-boot.txt e overlays/>` e `TOOLBOX_SYSROOT=<finto /sys>` provi i cambi su delle copie. Usa una copia di `r36s-boot.txt`, mai la scheda vera.
+
+## Cartelle
+
+- `src/` il programma (SDL2, C): `toolbox_ui.c`, le icone incluse, `pad.h` (legge i tasti senza PortMaster)
+- `package/` quello che va sulla console: il launcher e i suoi script (`zy_look.py` legge il tema di ZyperOS)
+- `docker/`, `compat/`, `build.sh`, `tools/make_zip.py` la compilazione
+- `docs/img/` screenshot
+
+## Link
+
+- Release: <https://github.com/JostenSyon/r36s-store/releases/tag/toolbox-v1.0.0>
+- R36S Store: <https://github.com/JostenSyon/r36s-store>
+
+## Licenza
+
+MIT, vedi [LICENSE](LICENSE).
