@@ -3,3 +3,4 @@ dist/
 *.bmp
 .DS_Store
 __pycache__/
+package/toolbox/bt/payload/

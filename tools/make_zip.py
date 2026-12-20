@@ -11,6 +11,17 @@ entries = [("Toolbox.sh", "package/Toolbox.sh", 0o755), ("toolbox/icon.png", "pa
            ("toolbox/toolbox-ui", "build/toolbox-ui", 0o755), ("toolbox/zy_look.py", "package/toolbox/zy_look.py", 0o644),
            ("toolbox/make_icon.py", "package/toolbox/make_icon.py", 0o644),
            ("toolbox/make_toolbox_icon.py", "package/toolbox/make_toolbox_icon.py", 0o644)]
+entries.append(("toolbox/bt/bt.sh", "package/toolbox/bt/bt.sh", 0o755))
+entries.append(("toolbox/bt/kernel.sha256", "package/toolbox/bt/kernel.sha256", 0o644))
+entries.append(("toolbox/bt/kcheck.py", "package/toolbox/bt/kcheck.py", 0o644))
+entries.append(("toolbox/bt/patch_launcher.py", "package/toolbox/bt/patch_launcher.py", 0o644))
+entries.append(("toolbox/bt/boot.sh", "package/toolbox/bt/boot.sh", 0o755))
+entries.append(("toolbox/bt/bt-alsa.sh", "package/toolbox/bt/bt-alsa.sh", 0o755))
+# i file del driver Bluetooth (non stanno in git): se ci sono, viaggiano nello zip
+for d, _, fs in sorted(os.walk("package/toolbox/bt/payload")):
+    for f in sorted(fs):
+        path = os.path.join(d, f)
+        entries.append((path[len("package/"):], path, 0o755 if "/bin/" in path else 0o644))
 os.makedirs("dist", exist_ok=True)
 out = f"dist/toolbox-{version}.zip"
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

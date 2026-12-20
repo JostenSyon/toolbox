@@ -8,6 +8,7 @@
 #include "pad.h"   /* su ZyperOS (R36S_PAD=1) A/B/croce diventano tasti */
 #include <dirent.h>
 #include <math.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,10 +18,10 @@
 
 typedef struct { Uint8 r, g, b; } Col;
 static SDL_Renderer *R;
-static TTF_Font *F_TITLE, *F_ROW, *F_SMALL, *F_TINY;
+static TTF_Font *F_TITLE, *F_ROW, *F_SMALL, *F_TINY, *F_LABEL, *F_MENU;
 static int dark = 0, rounded = 1;
 static Col accent = {190, 242, 60};
-static Col C_BG, C_PANEL, C_TEXT, C_SUB, C_LINE, C_PILL, C_PILLTEXT, C_BADGE;
+static Col C_BG, C_PANEL, C_TEXT, C_SUB, C_SOFT, C_LINE, C_PILL, C_PILLTEXT, C_BADGE;
 
 /* Colori e forme di ZyperOS (DESIGN.md: 3.2 ruoli, 6 forma). La tela di ZyperOS e' 1024x768 "unita'"; qui 640x480 = 0,625 px per unita'. */
 #define U(n) ((int)((n) * 0.625f + 0.5f))
@@ -42,12 +43,12 @@ static void theme(void) {
     int tone = tn ? atoi(tn) - 1 : 0;
     if (tone < 0 || tone > 2) tone = 0;
     if (dark) {   /* Salt & Pepper */
-        C_BG = HEX(GROUND_DARK[tone]); C_PANEL = HEX(0x1d201e); C_TEXT = HEX(0xe4e2d8); C_SUB = HEX(0x969998);
+        C_BG = HEX(GROUND_DARK[tone]); C_PANEL = HEX(0x1d201e); C_SOFT = HEX(0xc3c3ba); C_TEXT = HEX(0xe4e2d8); C_SUB = HEX(0x969998);
         C_LINE = HEX(0x3a3e3c); C_EDGE = HEX(0x3a3e3c); C_BADGE = HEX(0x303433);
         Col g0 = HEX(GROUND_DARK[0]), g = C_BG; int d[3] = {g.r - g0.r, g.g - g0.g, g.b - g0.b};
         C_PANEL = shift(C_PANEL, d, 0.7f); C_LINE = C_EDGE = shift(C_EDGE, d, 1); C_BADGE = shift(C_BADGE, d, 1);
     } else {      /* Beard */
-        C_BG = HEX(GROUND_LIGHT[tone]); C_PANEL = HEX(0xf5f4ee); C_TEXT = HEX(0x1a1c1a); C_SUB = HEX(0x5a5d5a);
+        C_BG = HEX(GROUND_LIGHT[tone]); C_PANEL = HEX(0xf5f4ee); C_SOFT = HEX(0x3d403e); C_TEXT = HEX(0x1a1c1a); C_SUB = HEX(0x5a5d5a);
         C_LINE = HEX(0xc9c7bc); C_EDGE = HEX(0xc9c7bc); C_BADGE = HEX(0xd9d7cc);
         Col g0 = HEX(GROUND_LIGHT[0]), g = C_BG; int d[3] = {g.r - g0.r, g.g - g0.g, g.b - g0.b};
         C_PANEL = shift(C_PANEL, d, 0.7f); C_LINE = C_EDGE = shift(C_EDGE, d, 1); C_BADGE = shift(C_BADGE, d, 1);
@@ -138,9 +139,9 @@ static void hint(int *x, int y, const char *key, const char *label) { /* cerchie
     *x += kw + 8 + w + 22;
 }
 
-static const char *ROWS[][2] = {{"LED", ""}, {"Audio test", ""}, {"Screen test", ""}, {"Buttons test", ""}, {"Change panel", ""}, {"Change board", ""}, {"About", ""}};
-#define NROWS 7
-enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CONFIRM, P_ABOUT, P_AUDIO };
+static const char *ROWS[][2] = {{"LED", ""}, {"Audio test", ""}, {"Screen test", ""}, {"Buttons test", ""}, {"Change panel", ""}, {"Change board", ""}, {"Bluetooth", ""}, {"About", ""}};
+#define NROWS 8
+enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CONFIRM, P_ABOUT, P_AUDIO, P_BT, P_KCONF, P_KDL };
 static int page = P_MENU, pattern = 0;
 #define NPATTERNS 9
 static int pressed[32], nbuttons = 0, hat = 0, axis_dir[8], axis_val[8];
@@ -176,7 +177,7 @@ static void led_scan(void) {
     }
     for (unsigned i = 0; i < sizeof KNOWN_GPIO / sizeof *KNOWN_GPIO; i++) { snprintf(cands[ncand].name, sizeof cands[0].name, "%s", KNOWN_NAME[i]); cands[ncand++].gpio = KNOWN_GPIO[i]; }
 }
-static char trig_orig[48][40]; static int trig_taken[48];   /* il trigger che il sistema aveva (es. carica batteria), da rimettere */
+static char trig_orig[48][40]; static int trig_taken[48]; static char bri_orig[48][12];   /* e la luminosita' che aveva (su alcune board 0 = un altro colore) */   /* il trigger che il sistema aveva (es. carica batteria), da rimettere */
 static int ledother = -1;   /* console con due LED separati (rosso e blu/verde): il secondo colore */
 static void led_autodetect(void) {
     int r = -1, o = -1;
@@ -193,6 +194,7 @@ static void led_restore(void) {   /* alla fine: LED spenti e al sistema come pri
     for (int i = 0; i < ncand; i++) if (cands[i].gpio < 0 && trig_taken[i]) {
         led_set(i, 0);
         if (trig_orig[i][0] && strcmp(trig_orig[i], "none")) { snprintf(tp, sizeof tp, "%s/sys/class/leds/%s/trigger", sysroot(), cands[i].name); wfile(tp, trig_orig[i]); }
+        else if (bri_orig[i][0]) { snprintf(tp, sizeof tp, "%s/sys/class/leds/%s/brightness", sysroot(), cands[i].name); wfile(tp, bri_orig[i]); }   /* senza trigger: rimette il valore di prima */
         trig_taken[i] = 0;
     }
 }
@@ -207,6 +209,8 @@ static void led_set(int c, int on) {   /* on = 1: LED acceso / riga alta */
             FILE *tf = fopen(tp, "r"); char tl[600];
             if (tf && fgets(tl, sizeof tl, tf)) { char *lb = strchr(tl, '['), *rb = lb ? strchr(lb, ']') : NULL; if (rb) snprintf(trig_orig[c], sizeof trig_orig[c], "%.*s", (int)(rb - lb - 1), lb + 1); }
             if (tf) fclose(tf);
+            char bp[300]; snprintf(bp, sizeof bp, "%s/sys/class/leds/%s/brightness", sysroot(), cands[c].name);
+            bri_orig[c][0] = 0; FILE *bf = fopen(bp, "r"); if (bf) { if (fscanf(bf, "%10s", bri_orig[c]) != 1) bri_orig[c][0] = 0; fclose(bf); }
         }
         wfile(tp, "none");   /* prende il controllo dal sistema (carica, attivita') */
         snprintf(mb, sizeof mb, "%s/sys/class/leds/%s/max_brightness", sysroot(), cands[c].name);
@@ -446,18 +450,21 @@ static SDL_Texture *pcache[8];
 static char pcache_title[8][40];
 static int npcache = 0;
 
-static void panel_paint(const char *title) {
+static int foot_cy(void) { int pad = U(56), co = TTF_FontLineSkip(F_LABEL) + pad + pad / 2, ph = co + 6 * U(72) + pad / 2 + 2 + U(44) + pad * 7 / 12; return (12 + co + 6 * U(72) + pad / 4 + 2 + 12 + ph - U(3)) / 2; }   /* centro della legenda dei tasti, come in list_panel */
+static void panel_paint(const char *title) {   /* stessa cornice e altezza delle liste (list_panel): 6 righe, filetto sotto il titolo e filetto sopra il piede */
     SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255);
     SDL_RenderClear(R);
-    int px = 40, py = 40, pw = 560, ph = 400, rad = U(28), fr = U(3);
-    for (int k = 4; k >= 1; k--) rrect(px - k, py + 2 + k, pw + 2 * k, ph, rad + k, (Col){0, 0, 0}, dark ? 26 : 9);   /* ombra */
-    rrect(px, py, pw, ph, rad, C_EDGE, 255);                                    /* bordo: edge, 3 unita' */
-    rrect(px + fr, py + fr, pw - 2 * fr, ph - 2 * fr, rad - fr, C_PANEL, 255);  /* superficie */
-    text(F_TITLE, title, px + pw / 2, py + 40, C_TEXT, 1);
+    int pw = U(976), px = (640 - pw) / 2, py = 12, rad = U(28), fr = U(3), pad = U(56), row_h = U(72);
+    int head_h = TTF_FontLineSkip(F_LABEL) + pad, content_off = head_h + pad / 2, foot_h = pad / 2 + 2 + U(44);
+    int ph = content_off + 6 * row_h + foot_h + pad * 7 / 12;
+    for (int k = 3; k >= 1; k--) rrect(px - k, py + 2 + k, pw + 2 * k, ph, rad + k, (Col){0, 0, 0}, dark ? 20 : 7);   /* ombra */
+    rrect(px, py, pw, ph, rad, C_EDGE, 255);
+    rrect(px + fr, py + fr, pw - 2 * fr, ph - 2 * fr, rad - fr, C_PANEL, 255);
+    text(F_LABEL, title, px + pw / 2, py + (head_h - pad / 2) / 2 + 4, C_SOFT, 1);
     SDL_SetRenderDrawColor(R, C_LINE.r, C_LINE.g, C_LINE.b, 255);
-    SDL_Rect ln = {px + 28, py + 72, pw - 56, U(3)}; SDL_RenderFillRect(R, &ln);   /* filetto del titolo */
+    SDL_Rect ln = {px + pad, py + head_h, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &ln);
+    SDL_Rect fl = {px + pad, py + content_off + 6 * row_h + pad / 4, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &fl);
 }
-
 static void panel(const char *title) {
     for (int i = 0; i < npcache; i++)
         if (!strcmp(pcache_title[i], title)) { SDL_RenderCopy(R, pcache[i], NULL, NULL); return; }
@@ -578,21 +585,38 @@ static void light_save(void) {
     else snprintf(ledmsg, sizeof ledmsg, "Saved to the boot file: light %s", v);
 }
 static int aprog = 0;
+/* placca di selezione: scivola in 120 ms (DS_MS_QUICK) con la curva "out" di ZyperOS, 1 - (1-t)^5 */
+static int list_moving = 0, glide_ms = 120;   /* glide_ms: 120 a riposo, piu' corto col tasto tenuto (keyrepeat.h: ms * every / 90) */
+static float ease_out(float t) { float u = 1 - t; return 1 - u * u * u * u * u; }
+static float plate_y(int id, float tgt) {
+    static float from[16], to[16], cur[16]; static Uint32 t0[16]; static int init[16];
+    id &= 15;
+    if (!init[id]) { init[id] = 1; from[id] = to[id] = cur[id] = tgt; }
+    if (tgt != to[id]) { from[id] = cur[id]; to[id] = tgt; t0[id] = SDL_GetTicks(); }
+    float t = (SDL_GetTicks() - t0[id]) / (float)glide_ms;
+    if (t >= 1) { cur[id] = to[id]; return cur[id]; }
+    cur[id] = from[id] + (to[id] - from[id]) * ease_out(t); list_moving = 1;
+    return cur[id];
+}
+static Col col_mix(Col a, Col b, float t) { return (Col){(int)(a.r + (b.r - a.r) * t), (int)(a.g + (b.g - a.g) * t), (int)(a.b + (b.b - a.b) * t)}; }
+/* riga di una lista come ZyperOS: 72 unita' (45 px), pillola accent di raggio 14 a 28 dal bordo, testo a 56 */
+#define NROW_H 45
+static void nrow_bg(int px, int pw, int y, Col c) { rrect(px + U(28), (int)(plate_y(100 + page, (float)y) + 0.5f), pw - U(56), NROW_H, U(14), c, 255); }
 static void draw_confirm(void) {
     panel(dtbmode ? "Change board" : "Change panel");
-    int px = 40, py = 40, pw = 560, ph = 400, cx = px + pw / 2;
+    int px = 15, py = 40, pw = 610, ph = 400, cx = px + pw / 2;
     DtbEntry *x = &dtbs[cfrow];
     if (confirm_mode == 3) {
-        text(F_ROW, cfmsg, cx, py + 180, C_TEXT, 1);
+        text(F_MENU, cfmsg, cx, py + 180, C_TEXT, 1);
         text(F_SMALL, "A backup of the original file is kept.", cx, py + 244, C_SUB, 1);
-        int fx = px + 56, fy = py + ph - 28; hint(&fx, fy, "A", "OK");
+        int fx = px + 120, fy = foot_cy(); hint(&fx, fy, "A", "OK");
         return;
     }
-    text(F_ROW, x->label, cx, py + 104, C_TEXT, 1);
+    text(F_MENU, x->label, cx, py + 104, C_TEXT, 1);
     if (confirm_mode == 1) {
         text(F_SMALL, "A backup of the original file is kept.", cx, py + 160, C_SUB, 1);
         text(F_SMALL, "The change applies after a restart.", cx, py + 188, C_SUB, 1);
-        int fx = px + 56, fy = py + ph - 28; hint(&fx, fy, "A", "Yes, change"); hint(&fx, fy, "B", "No");
+        int fx = px + 120, fy = foot_cy(); hint(&fx, fy, "A", "Yes, change"); hint(&fx, fy, "B", "No");
         return;
     }
     Col warn = dark ? (Col){255, 190, 90} : (Col){170, 90, 0};
@@ -600,11 +624,11 @@ static void draw_confirm(void) {
     text(F_SMALL, "It may stop it from starting again.", cx, py + 176, warn, 1);
     text(F_SMALL, "Only do it if you are changing a part,", cx, py + 214, C_SUB, 1);
     text(F_SMALL, "or moving this card to another device.", cx, py + 240, C_SUB, 1);
-    int fy = py + ph - 28;
+    int fy = foot_cy();
     if (aprog > 0) {
-        rrect(px + 36, fy - 8, 488, 16, 8, C_BADGE, 255);
-        rrect(px + 36, fy - 8, 16 + (488 - 16) * aprog / 100, 16, 8, C_PILL, 255);
-    } else { int fx = px + 56; hint(&fx, fy, "A", "Hold to continue"); hint(&fx, fy, "B", "Cancel"); }
+        rrect(px + 35, fy - 8, pw - 70, 16, 8, C_BADGE, 255);
+        rrect(px + 35, fy - 8, 16 + (pw - 70 - 16) * aprog / 100, 16, 8, C_PILL, 255);
+    } else { int fx = px + 120; hint(&fx, fy, "A", "Hold to continue"); hint(&fx, fy, "B", "Cancel"); }
 }
 
 /* ---- prova audio: un tono a sinistra, a destra, a entrambi, o una scala che sale; volume basso ---- */
@@ -647,16 +671,16 @@ static void audio_close(void) { amode = 0; if (adev) { SDL_CloseAudioDevice(adev
 static void draw_audio(int unused) {
     (void)unused;
     panel("Audio test");
-    int px = 40, py = 40, pw = 560;
+    int px = 15, py = 40, pw = 610;
     for (int i = 0; i < 4; i++) {
-        int y = py + 92 + i * 46;
-        Col tc = C_TEXT, vc = C_SUB;
-        if (i == audiosel) { rrect(px + 16, y, pw - 32, 40, U(14), C_PILL, 255); tc = vc = C_PILLTEXT; }
-        text(F_ROW, AUDIO_ROWS[i], px + 36, y + 20, tc, 0);
-        if (amode == i + 1) text(F_SMALL, "Playing", px + pw - 36, y + 20, vc, 2);
+        int y = py + 82 + i * NROW_H;
+        Col tc = C_SOFT, vc = C_SUB;
+        if (i == audiosel) { nrow_bg(px, pw, y, C_PILL); tc = C_PILLTEXT; vc = col_mix(C_PILL, C_PILLTEXT, 0.72f); }
+        text(F_MENU, AUDIO_ROWS[i], px + 35, y + NROW_H / 2, tc, 0);
+        if (amode == i + 1) text(F_MENU, "Playing", px + pw - 35, y + NROW_H / 2, vc, 2);
     }
-    text(F_SMALL, audio_failed ? "No audio device found" : "A plays or stops. Soft beeps, low volume.", px + pw / 2, py + 306, audio_failed ? C_TEXT : C_SUB, 1);
-    int fx = px + 56, fy = py + 400 - 28; hint(&fx, fy, "A", "Play / stop"); hint(&fx, fy, "B", "Back");
+    text(F_SMALL, audio_failed ? "No audio device found" : "A plays or stops. Soft beeps, low volume.", px + pw / 2, py + 82 + 4 * NROW_H + 22, audio_failed ? C_TEXT : C_SUB, 1);
+    int fx = px + 120, fy = foot_cy(); hint(&fx, fy, "A", "Play / stop"); hint(&fx, fy, "B", "Back");
 }
 
 static char verstr[32] = "0.1.0";
@@ -668,7 +692,7 @@ static void icon_apply(void) {   /* salva la scelta e rifa l icona dello scaffal
 }
 static void draw_about(void) {
     panel("About");
-    int px = 40, py = 40, pw = 560, cx = px + pw / 2;
+    int px = 40, py = 22, pw = 560, cx = px + pw / 2;
     static SDL_Texture *ic[3];
     if (!ic[iconstyle]) {
         /* le icone incorporate sono disegnate con l accent lime: i suoi colori (e le sue sfumature) si cambiano con il tuo accent */
@@ -701,23 +725,333 @@ static void draw_about(void) {
     text(F_SMALL, "taking the SD card out to a computer.", cx, py + 288, C_SUB, 1);
     text(F_ROW, "by JostenSyon", cx, py + 322, C_TEXT, 1);
     text(F_TINY, "github.com/JostenSyon", cx, py + 346, C_SUB, 1);
-    int fx = px + 56, fy = py + 400 - 28;
+    int fx = px + 150, fy = foot_cy();
     snprintf(l, sizeof l, "Icon: %s", ICON_LABEL[iconstyle]);
     hint(&fx, fy, "A", l); hint(&fx, fy, "B", "Back");
 }
 
-static void draw_menu(int sel) {
-    panel("Toolbox");
-    int px = 40, py = 40, pw = 560, ph = 400, y0 = py + 84, rh = 34;
-    for (int i = 0; i < NROWS; i++) {
-        int y = y0 + i * (rh + 4);
-        Col tc = C_TEXT, vc = C_SUB;   /* testo: text; valori: text-dim */
-        if (i == sel) { rrect(px + 16, y, pw - 32, rh, U(14), C_PILL, 255); tc = vc = C_PILLTEXT; }
-        text(F_ROW, ROWS[i][0], px + 36, y + rh / 2, tc, 0);
-        text(F_ROW, ROWS[i][1], px + pw - 36, y + rh / 2, vc, 2);
+static void draw(int sel);
+/* Bluetooth: chip USB (es. RTL8723BU saldato), driver su SD, accensione. Tutta la logica sta in bt/bt.sh */
+static int btsel = 0, btver = 0, bt_present = 0, bt_inst = 0, bt_on = 0, bt_payload = 0;
+static char bt_msg[120] = "";
+static char bt_kwhy[160] = ""; static int bt_kok = 0;
+static int bt_kern = 0, bt_known = 0, bt_codec = 1, bt_pick = 1, bt_hs = 0;   /* codec: 0 SBC Low, 1 SBC, 2 SBC XQ, 3 AAC, 4 LDAC; bt_hs: 0 nessuna, 1 non connessa, 2 connessa */
+static char bt_hsname[48] = "";
+static int bt_svc = 0;   /* 0 nessuno, 1 attivo, 2 fermo, 3 da riparare, 4 sta partendo */
+#define NCODEC 5
+static char bt_active[24] = "";
+/* kbps nella descrizione in basso: misurati sulla console con le AirPods (byte TX di hci0 con la musica, overhead L2CAP/HCI compreso):
+   SBC Low 223, SBC 356, SBC XQ 427-470, AAC 227. LDAC non provato: nominale della modalita' media (660), calcolo non misurato. */
+static const char *CODEC_NAME[NCODEC] = {"SBC Low", "SBC", "SBC XQ", "AAC", "LDAC"};
+static const char *CODEC_ID[NCODEC] = {"sbclow", "sbc", "sbcxq", "aac", "ldac"};
+static const char *CODEC_CAP[NCODEC] = {"Steadier link, lower quality. Any headset.", "Lowest delay. Works with every headset.", "Better sound. Did not always start with AirPods.", "Good sound, what AirPods use. Needs headset support.", "Best sound, more delay. Needs headset support."};
+static const char *CODEC_CAP2[NCODEC] = {"About 223 kbps.", "About 356 kbps.", "About 450 kbps.", "About 227 kbps.", "About 660 kbps (calculated)."};
+static void bt_parse(const char *text) {
+    char ln[80]; bt_kern = 0; bt_present = bt_inst = bt_on = bt_payload = bt_hs = bt_svc = 0; bt_active[0] = 0; bt_hsname[0] = 0;
+    for (const char *q = text; *q; ) {
+        size_t k = strcspn(q, "\n"); snprintf(ln, sizeof ln, "%.*s", (int)k, q); q += k + (q[k] ? 1 : 0);
+        if (!strncmp(ln, "module=present", 14)) bt_present = 1;
+        if (!strncmp(ln, "driver=installed", 16)) bt_inst = 1;
+        if (!strncmp(ln, "running=on", 10)) bt_on = 1;
+        if (!strncmp(ln, "payload=yes", 11)) bt_payload = 1;
+        if (!strncmp(ln, "codec=", 6)) { ln[strcspn(ln, "\r\n")] = 0; for (int c = 0; c < NCODEC; c++) if (!strcmp(ln + 6, CODEC_ID[c])) bt_codec = c; }
+        if (!strncmp(ln, "kernel=", 7)) bt_kern = !strncmp(ln + 7, "supported", 9) ? 1 : !strncmp(ln + 7, "unsupported", 11) ? 2 : !strncmp(ln + 7, "compatible", 10) ? 3 : 0;
+        if (!strncmp(ln, "kernelwhy=", 10)) { ln[strcspn(ln, "\r\n")] = 0; snprintf(bt_kwhy, sizeof bt_kwhy, "%s", ln + 10); }
+        if (!strncmp(ln, "kernelok=", 9)) bt_kok = !strncmp(ln + 9, "yes", 3);
+        if (!strncmp(ln, "service=", 8)) bt_svc = !strncmp(ln + 8, "running", 7) ? 1 : !strncmp(ln + 8, "stopped", 7) ? 2 : !strncmp(ln + 8, "broken", 6) ? 3 : !strncmp(ln + 8, "starting", 8) ? 4 : 0;
+        if (!strncmp(ln, "hsname=", 7)) { snprintf(bt_hsname, sizeof bt_hsname, "%s", ln + 7); bt_hsname[strcspn(bt_hsname, "\r\n")] = 0; }
+        if (!strncmp(ln, "hs=connected", 12)) bt_hs = 2; else if (!strncmp(ln, "hs=disconnected", 15)) bt_hs = 1;
+        if (!strncmp(ln, "active=", 7)) { snprintf(bt_active, sizeof bt_active, "%s", ln + 7); bt_active[strcspn(bt_active, "\r\n")] = 0; }
     }
-    int fx = px + 56, fy = py + ph - 30;
-    hint(&fx, fy, "A", "Open"); hint(&fx, fy, "B", "Close");
+    bt_pick = bt_codec; bt_known = 1; btver++;
+}
+/* i comandi lunghi (cambio codec, connessione) girano in un thread: la schermata resta viva e mostra "Please wait" animato */
+static SDL_Thread *bt_th = NULL; static volatile int bt_busy = 0, bt_done = 0, bt_rc = 0, bt_need_anim = 0;
+static char bt_cmd[400], bt_ok[100], bt_fail[100];
+static char bt_stat[3000]; static SDL_Thread *bt_cth = NULL; static volatile int bt_chk = 0;   /* bt_chk: 0 fermo, 1 sta controllando, 2 finito */
+static int bt_check_thread(void *u) {   /* il controllo (bt.sh status) gira a parte: la pagina si apre subito e mostra "Checking..." */
+    (void)u; char cmd[400]; bt_stat[0] = 0;
+    snprintf(cmd, sizeof cmd, "sh '%s/bt/bt.sh' status 2>/dev/null", appdir);
+    FILE *f = popen(cmd, "r"); if (f) { size_t n = fread(bt_stat, 1, sizeof bt_stat - 1, f); bt_stat[n] = 0; pclose(f); }
+    bt_chk = 2; return 0;
+}
+static void bt_refresh(void) {
+    if (bt_chk == 1) return;
+    bt_chk = 1; bt_cth = SDL_CreateThread(bt_check_thread, "btchk", NULL);
+    if (!bt_cth) bt_check_thread(NULL);
+    btver++;
+}
+static void bt_check_poll(void) { if (bt_chk != 2) return; if (bt_cth) { SDL_WaitThread(bt_cth, NULL); bt_cth = NULL; } bt_parse(bt_stat); bt_chk = 0;
+    }
+static int bt_thread(void *u) { (void)u; int r = system(bt_cmd); bt_rc = r; bt_done = 1; return 0; }
+static void bt_run(const char *act, const char *ok, const char *fail) {
+    if (bt_busy) return;
+    snprintf(bt_cmd, sizeof bt_cmd, "sh '%s/bt/bt.sh' %s >/dev/null 2>&1", appdir, act);
+    snprintf(bt_ok, sizeof bt_ok, "%s", ok); snprintf(bt_fail, sizeof bt_fail, "%s", fail);
+    snprintf(bt_msg, sizeof bt_msg, "Please wait"); btver++;
+    bt_done = 0; bt_busy = 1; bt_th = SDL_CreateThread(bt_thread, "bt", NULL);
+    if (!bt_th) { bt_rc = system(bt_cmd); bt_done = 1; }   /* senza thread: come prima */
+}
+static void bt_run_poll(void) {   /* chiamata dal ciclo principale: se il comando e' finito, si chiude */
+    bt_check_poll();
+    if (page == P_BT && bt_known && bt_svc == 4 && !bt_busy && bt_chk == 0) { static Uint32 lt; Uint32 n = SDL_GetTicks(); if (n - lt > 4000) { lt = n; bt_refresh(); } }   /* "Starting...": si ricontrolla finche' e' pronto */
+    if (!bt_busy) return;
+    if (!bt_done) { static Uint32 t; Uint32 n = SDL_GetTicks(); if (n - t > 300) { t = n; int d = (n / 300) % 4; snprintf(bt_msg, sizeof bt_msg, "Please wait%.*s", d, "..."); btver++; } return; }
+    if (bt_th) { SDL_WaitThread(bt_th, NULL); bt_th = NULL; }
+    int r = bt_rc; bt_busy = 0;
+    if (r == 0) snprintf(bt_msg, sizeof bt_msg, "%s", bt_ok);
+    else {
+        const char *why = "";
+        if (r != -1 && (((r >> 8) & 255) == 2)) why = " Kernel without Bluetooth support?";
+        if (r != -1 && (((r >> 8) & 255) == 3)) why = " Nothing to install here.";
+        snprintf(bt_msg, sizeof bt_msg, "%s%s", bt_fail, why);
+    }
+    bt_refresh();
+}
+/* prova audio sulle cuffie: un pezzo di musica di ZyperOS mandato al PCM Bluetooth, per provare i codec senza uscire */
+static SDL_AudioDeviceID btdev = 0; static Uint8 *btwav = 0; static Uint32 btwavlen = 0; static int btplay = 0;
+static void bt_play_stop(void) { if (btdev) { SDL_CloseAudioDevice(btdev); btdev = 0; } btplay = 0; }
+/* decodifica un mp3 di ZyperOS (colonna sonora) con libmpg123 della console, caricata a runtime: ~25 secondi in memoria */
+static int bt_decode(Uint32 *rate) {
+    static const char *dirs[2] = {"/mnt/SDCARD/ZyperOS/res/bgm", "/usr/share/zyperos/card/ZyperOS/res/bgm"};
+    void *h = dlopen("libmpg123.so.0", RTLD_NOW); if (!h) return 0;
+    int (*m_init)(void) = dlsym(h, "mpg123_init"); void *(*m_new)(const char *, int *) = dlsym(h, "mpg123_new");
+    int (*m_open)(void *, const char *) = dlsym(h, "mpg123_open"); int (*m_gf)(void *, long *, int *, int *) = dlsym(h, "mpg123_getformat");
+    int (*m_none)(void *) = dlsym(h, "mpg123_format_none"); int (*m_fmt)(void *, long, int, int) = dlsym(h, "mpg123_format");
+    int (*m_read)(void *, unsigned char *, size_t, size_t *) = dlsym(h, "mpg123_read"); int (*m_close)(void *) = dlsym(h, "mpg123_close");
+    void (*m_del)(void *) = dlsym(h, "mpg123_delete");
+    if (!m_init || !m_new || !m_open || !m_gf || !m_none || !m_fmt || !m_read || !m_close || !m_del) return 0;
+    m_init(); void *mh = m_new(NULL, NULL); if (!mh) return 0;
+    char path[400]; int ok = 0;
+    for (int d = 0; d < 2 && !ok; d++) { snprintf(path, sizeof path, "%s/Bossa Nova.mp3", dirs[d]); ok = access(path, R_OK) == 0; }
+    if (!ok || m_open(mh, path)) { m_del(mh); return 0; }
+    long r; int ch, enc; if (m_gf(mh, &r, &ch, &enc)) { m_del(mh); return 0; }
+    m_none(mh); m_fmt(mh, r, 2, 0xD0);   /* 16 bit con segno, stereo, la frequenza del file */
+    Uint32 cap = (Uint32)r * 4 * 25, got = 0; Uint8 *buf = malloc(cap);
+    if (!buf) { m_del(mh); return 0; }
+    unsigned char tmp[16384]; size_t n; long skip = r * 4 * 20;   /* salta i primi 20 secondi (introduzione) */
+    while (got < cap) {
+        if (m_read(mh, tmp, sizeof tmp, &n) != 0 && n == 0) break;
+        if (skip > 0) { skip -= (long)n; continue; }
+        if (got + n > cap) n = cap - got;
+        memcpy(buf + got, tmp, n); got += (Uint32)n;
+    }
+    m_close(mh); m_del(mh);
+    if (got < 4) { free(buf); return 0; }
+    btwav = buf; btwavlen = got; *rate = (Uint32)r; return 1;
+}
+static Uint32 btrate = 44100;
+static int bt_play_start(void) {
+    char pcm[128] = ""; FILE *f = fopen("/tmp/zyperos_btsink", "r");
+    if (f) { if (fgets(pcm, sizeof pcm, f)) pcm[strcspn(pcm, "\r\n")] = 0; fclose(f); }
+    if (!pcm[0]) { snprintf(bt_msg, sizeof bt_msg, "No headset connected."); return 0; }
+    if (!btwav && !bt_decode(&btrate)) { snprintf(bt_msg, sizeof bt_msg, "Could not read the ZyperOS music."); return 0; }
+    /* il volume di ZyperOS sulle cuffie (bt.sh playvol, come fa il launcher); se non si riesce, un guadagno fisso basso sui campioni (circa 20 per cento), una volta sola */
+    { static int lowered = 0; char vc[400]; snprintf(vc, sizeof vc, "sh '%s/bt/bt.sh' playvol >/dev/null 2>&1", appdir);
+      if (system(vc) != 0 && !lowered) { lowered = 1; for (Sint16 *q = (Sint16 *)btwav; (Uint8 *)q + 2 <= btwav + btwavlen; q++) *q = (Sint16)((int)*q * 20 / 100); } }
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) { snprintf(bt_msg, sizeof bt_msg, "No audio."); return 0; }
+    setenv("AUDIODEV", pcm, 1);
+    SDL_AudioSpec want = {0}, got; want.freq = (int)btrate; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 2048;
+    btdev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
+    unsetenv("AUDIODEV");
+    if (!btdev) { snprintf(bt_msg, sizeof bt_msg, "Could not open the headset."); return 0; }
+    SDL_QueueAudio(btdev, btwav, btwavlen); SDL_PauseAudioDevice(btdev, 0); btplay = 1; return 1;
+}
+/* Lista come il pannello menu di ZyperOS (DESIGN.md 11.3, src/menu_panel.c), nelle unita' del suo schermo 1024x768 (U = x 0.625):
+ * riga 72 (menu-row), margine 56 (menu-pad), titolo in "label" (55) e testo in "menu" (49) su una superficie con bordo "edge" di 3, sezione
+ * "edge" di 2 sotto il titolo. Righe vive text-soft, valori text-dim, righe spente text-dim. La riga col cursore e' una placca accent
+ * (raggio 14) col testo on-accent (il valore al 72%); la placca scivola. Piu' righe sopra o sotto: un triangolino text-dim 24x12.
+ * Un valore piu' lungo del suo posto scorre avanti e indietro, solo nella riga col cursore (attesa 1400 ms, 70 unita' al secondo,
+ * ferma 900 ms alla fine); le altre righe lo accorciano. Ritorna 1 se qualcosa si muove (da ridisegnare). */
+#define LIST_ROWS 6
+static int list_dot = -1;   /* riga con il pallino verde (running) accanto al valore */
+static const char *list_ha = "Select", *list_hb = "Back", *list_f1 = NULL, *list_f2 = NULL;   /* f1/f2: testo nel piede al posto della legenda */
+static int list_panel(const char *title, int n, const char **lab, const char **val, const int *dim, int sel, int *top, int *py_out) {
+    int pw = U(976), row_h = U(72), pad = U(56), rad = U(28), fr = U(3), moving = 0;   /* pannello: 24 unita' dai bordi dello schermo (976 di 1024) */
+    /* dimensioni come menu_panel.c: head_h = riga del titolo + pad (:471), righe da head_h + pad/2 (:474), filetto sotto il titolo a panel.y + head_h (:873);
+     * finestra = (MENU_AVAIL_H - content_off - pad - footer) / row_h (:570, :603), MENU_AVAIL_H = 768 - 96 - 24 (panel.h:321); pannello centrato, mai sopra y 96 (:746-748).
+     * Il footer (filetto + legenda dei tasti) e' una scelta nostra sull'aspetto dello screenshot: non verificato nel sorgente. */
+    int head_h = TTF_FontLineSkip(F_LABEL) + pad, content_off = head_h + pad / 2, foot_h = pad / 2 + 2 + U(44);
+    int vis = n < LIST_ROWS ? n : LIST_ROWS;   /* scelta nostra: sempre 6 righe di altezza (una piu' del nativo), uguale in tutte le pagine */
+    int ph = content_off + LIST_ROWS * row_h + foot_h + pad * 7 / 12;
+    int px = (640 - pw) / 2, py = 12;
+    if (sel < *top) *top = sel;
+    if (sel >= *top + vis) *top = sel - vis + 1;
+    SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255); SDL_RenderClear(R);
+    for (int k = 3; k >= 1; k--) rrect(px - k, py + 2 + k, pw + 2 * k, ph, rad + k, (Col){0, 0, 0}, dark ? 20 : 7);
+    rrect(px, py, pw, ph, rad, C_EDGE, 255);
+    rrect(px + fr, py + fr, pw - 2 * fr, ph - 2 * fr, rad - fr, C_PANEL, 255);
+    text(F_LABEL, title, px + pw / 2, py + (head_h - pad / 2) / 2 + 4, C_SOFT, 1);
+    SDL_SetRenderDrawColor(R, C_LINE.r, C_LINE.g, C_LINE.b, 255);
+    SDL_Rect ln = {px + pad, py + head_h, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &ln);
+    int y0 = py + content_off, cw = pw - 2 * pad, gap = row_h;
+    /* la finestra: quando la prima riga cambia di una, le righe sono gia' al loro posto e si disegnano spostate di "off", che va a 0 (tween "give" di ZyperOS); salti piu' grandi, nessun effetto */
+    static int ptop[16]; static float goff[16]; static Uint32 gt0[16]; int gid = (title[0] * 7 + title[1]) & 15;
+    float off = 0;
+    { Uint32 now = SDL_GetTicks(); float t = (now - gt0[gid]) / (float)glide_ms, cur = t >= 1 ? 0 : goff[gid] * (1 - ease_out(t));
+      if (*top != ptop[gid]) { int d = *top - ptop[gid]; goff[gid] = (d == 1 || d == -1) ? cur + d * row_h : 0; gt0[gid] = now; ptop[gid] = *top; cur = goff[gid]; }
+      off = cur; if (off > 0.5f || off < -0.5f) list_moving = 1; }
+    float ply = plate_y(title[0] * 7 + title[1], (float)(y0 + (sel - *top) * row_h));
+    moving = list_moving;
+    SDL_Rect clip = {px + fr, y0, pw - 2 * fr, vis * row_h}; SDL_RenderSetClipRect(R, &clip);
+    rrect(px + pad / 2, (int)(ply + 0.5f), pw - pad, row_h, U(14), C_PILL, 255);
+    for (int i = *top - 1; i <= *top + vis && i < n; i++) {
+        if (i < 0) continue;
+        int yc = y0 + (i - *top) * row_h + (int)off + row_h / 2, foc = i == sel;
+        Col tc = foc ? C_PILLTEXT : dim[i] ? C_SUB : C_SOFT, vc = foc ? col_mix(C_PILL, C_PILLTEXT, 0.72f) : C_SUB;
+        int lw = 0, tw = 0; TTF_SizeUTF8(F_MENU, lab[i], &lw, NULL); TTF_SizeUTF8(F_MENU, val[i], &tw, NULL);
+        int maxw = cw - lw - gap, vr = px + pw - pad;
+        text(F_MENU, lab[i], px + pad, yc, tc, 0);
+        if (!val[i][0]) continue;
+        if (tw <= maxw) { text(F_MENU, val[i], vr, yc, vc, 2); if (i == list_dot) rrect(vr - tw - 14 - 10, yc - 5, 10, 10, 5, (Col){46, 190, 120}, 255); }
+        else if (!foc) {
+            char t[96]; snprintf(t, sizeof t, "%s", val[i]);
+            for (int k = (int)strlen(t); k > 3; k--) { t[k] = 0; char u[100]; snprintf(u, sizeof u, "%s...", t); TTF_SizeUTF8(F_MENU, u, &tw, NULL); if (tw <= maxw) { text(F_MENU, u, vr, yc, vc, 2); break; } }
+        } else {
+            int range = tw - maxw, hold = 1400, end = 900, sl = range * 1000 / U(70) + 1, cyc = hold + sl + end + sl;
+            int t = (int)(SDL_GetTicks() % (Uint32)cyc), off = t < hold ? 0 : t < hold + sl ? (t - hold) * U(70) / 1000 : t < hold + sl + end ? range : range - (t - hold - sl - end) * U(70) / 1000;
+            if (off < 0) off = 0; if (off > range) off = range;
+            SDL_Rect cl = {vr - maxw, yc - row_h / 2, maxw, row_h}; SDL_RenderSetClipRect(R, &cl);
+            text(F_MENU, val[i], vr - maxw - off, yc, vc, 0);
+            SDL_RenderSetClipRect(R, &clip); moving = 1;
+        }
+    }
+    SDL_RenderSetClipRect(R, NULL);
+    SDL_SetRenderDrawColor(R, C_SUB.r, C_SUB.g, C_SUB.b, 255);
+    if (*top > 0) for (int i = 0; i < U(12); i++) SDL_RenderDrawLine(R, px + pw / 2 - i, y0 - 3 + i - U(12) / 2, px + pw / 2 + i, y0 - 3 + i - U(12) / 2);
+    if (*top + vis < n) for (int i = 0; i < U(12); i++) SDL_RenderDrawLine(R, px + pw / 2 - i, y0 + LIST_ROWS * row_h + 2 - i + U(12) / 2, px + pw / 2 + i, y0 + LIST_ROWS * row_h + 2 - i + U(12) / 2);
+    SDL_SetRenderDrawColor(R, C_LINE.r, C_LINE.g, C_LINE.b, 255);   /* sotto le righe: filetto e legenda dei tasti dentro il pannello, come ZyperOS */
+    int fry = y0 + LIST_ROWS * row_h + pad / 4, fcy = (fry + 2 + py + ph - fr) / 2;   /* al centro tra il filetto e il bordo del pannello */
+    SDL_Rect fl = {px + pad, fry, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &fl);
+    if (list_f1 && list_f2) { text(F_TINY, list_f1, px + pw / 2, fcy - 8, C_SUB, 1); text(F_TINY, list_f2, px + pw / 2, fcy + 9, C_SUB, 1); }
+    else if (list_f1) text(F_SMALL, list_f1, px + pw / 2, fcy, C_SUB, 1);
+    else { int fx = px + pw / 2 - 70; hint(&fx, fcy, "A", list_ha); hint(&fx, fcy, "B", list_hb); }
+    if (py_out) *py_out = py + ph;
+    return moving;
+}
+/* ---- installazione / disinstallazione del driver Bluetooth (bt.sh) ---- */
+static int kmode = 3;                          /* 3 installa il driver, 4 lo disinstalla */
+static char k_stage[16] = "", k_msg[160] = ""; static long k_done = 0, k_total = 0;
+static SDL_Thread *k_th = NULL; static volatile int k_state = 0;   /* 0 fermo, 1 in corso, 2 finito */
+static int k_ver = 0;
+static char k_cmd[520];
+static int drv_thread(void *u) { (void)u; int r = system(k_cmd); (void)r; k_state = 2; return 0; }
+static void draw_kconf(void) {
+    panel("Bluetooth driver");
+    int px = 15, py = 40, pw = 610, cx = px + pw / 2;
+    Col warn = dark ? (Col){255, 190, 90} : (Col){170, 90, 0};
+    if (kmode == 3) {
+        text(F_MENU, "Install the Bluetooth driver?", cx, py + 120, C_TEXT, 1);
+        text(F_SMALL, "It is copied to the SD card and the launcher", cx, py + 166, C_SUB, 1);
+        text(F_SMALL, "is patched. Paired headsets are kept.", cx, py + 188, C_SUB, 1);
+        if (bt_kern == 3) { text(F_SMALL, "This kernel was not tested. Without a version", cx, py + 226, warn, 1); text(F_SMALL, "check, a change in it could crash the console.", cx, py + 248, warn, 1); }
+        else text(F_SMALL, "You are asked to restart when it is done.", cx, py + 226, warn, 1);
+    } else if (kmode == 4) {
+        text(F_MENU, "Uninstall the Bluetooth driver?", cx, py + 120, C_TEXT, 1);
+        text(F_SMALL, "The launcher and startup are put back as they", cx, py + 166, C_SUB, 1);
+        text(F_SMALL, "were. Paired headsets are kept for later.", cx, py + 188, C_SUB, 1);
+        text(F_SMALL, "You are asked to restart when it is done.", cx, py + 226, warn, 1);
+    }
+    int fy = foot_cy();
+    if (aprog > 0) { rrect(px + 35, fy - 8, pw - 70, 16, 8, C_BADGE, 255); rrect(px + 35, fy - 8, 16 + (pw - 70 - 16) * aprog / 100, 16, 8, C_PILL, 255); }
+    else { int fx = px + 120; hint(&fx, fy, "A", "Hold to continue"); hint(&fx, fy, "B", "Cancel"); }
+}
+/* Install / Uninstall del driver: bt.sh scrive un passo alla volta in /tmp/toolbox-driver.progress (step, total, name, state) */
+static void drv_start(int mode) {
+    char cmd[500]; kmode = mode;
+    remove("/tmp/toolbox-driver.progress");
+    k_stage[0] = k_msg[0] = 0; k_done = k_total = 0; k_state = 1; page = P_KDL; k_ver++;
+    if (mode == 3) snprintf(cmd, sizeof cmd, "sh '%s/bt/bt.sh' kconfirm >/dev/null 2>&1; sh '%s/bt/bt.sh' install >/dev/null 2>&1", appdir, appdir);   /* kconfirm: ricorda la conferma per quell'Image (se e' "compatible") */
+    else snprintf(cmd, sizeof cmd, "sh '%s/bt/bt.sh' uninstall >/dev/null 2>&1", appdir);
+    snprintf(k_cmd, sizeof k_cmd, "%s", cmd);
+    k_th = SDL_CreateThread(drv_thread, "driver", NULL);
+    if (!k_th) drv_thread(NULL);
+}
+static void drv_poll(void) {
+    char ln[200], st[16] = "", nm[160] = ""; long d = 0, t = 0;
+    FILE *f = fopen("/tmp/toolbox-driver.progress", "r");
+    if (f) {
+        while (fgets(ln, sizeof ln, f)) { ln[strcspn(ln, "\r\n")] = 0;
+            if (!strncmp(ln, "step=", 5)) d = atol(ln + 5);
+            if (!strncmp(ln, "total=", 6)) t = atol(ln + 6);
+            if (!strncmp(ln, "name=", 5)) snprintf(nm, sizeof nm, "%s", ln + 5);
+            if (!strncmp(ln, "state=", 6)) snprintf(st, sizeof st, "%s", ln + 6); }
+        fclose(f);
+    }
+    if (k_state == 2 && k_th) { SDL_WaitThread(k_th, NULL); k_th = NULL; }
+    if (k_state == 2 && strcmp(st, "done") && strcmp(st, "error")) { snprintf(st, sizeof st, "error"); if (!nm[0]) snprintf(nm, sizeof nm, "Starting"); }
+    if (!strcmp(st, "running")) st[0] = 0;   /* in corso: la pagina legge k_msg (nome del passo) e k_done/k_total */
+    if (strcmp(st, k_stage) || d != k_done || t != k_total || strcmp(nm, k_msg)) { snprintf(k_stage, sizeof k_stage, "%s", st[0] ? st : "step"); k_done = d; k_total = t; snprintf(k_msg, sizeof k_msg, "%s", nm); k_ver++; }
+}
+static void draw_kdl(void) {
+    panel("Bluetooth driver");
+    int px = 15, py = 40, pw = 610, cx = px + pw / 2, bx = px + 35, bw = pw - 70, fy = foot_cy(), fx;
+    Col warn = dark ? (Col){255, 190, 90} : (Col){170, 90, 0};
+    char l[200];
+    if (kmode >= 3 && !strcmp(k_stage, "error")) {
+        text(F_MENU, "It did not work", cx, py + 120, warn, 1);
+        snprintf(l, sizeof l, "Stopped at: %s", k_msg); text(F_SMALL, l, cx, py + 180, C_SUB, 1);
+        text(F_SMALL, kmode == 3 ? "Everything was put back as it was." : "Run it again to finish.", cx, py + 222, C_SUB, 1);
+        fx = px + 200; hint(&fx, fy, "B", "Back");
+    } else if (kmode >= 3 && !strcmp(k_stage, "done")) {
+        text(F_MENU, kmode == 3 ? "Bluetooth driver installed" : "Bluetooth driver removed", cx, py + 130, C_TEXT, 1);
+        text(F_SMALL, "Restart to finish.", cx, py + 190, C_SUB, 1);
+        fx = px + 140; hint(&fx, fy, "A", "Hold to restart"); hint(&fx, fy, "B", "Later");
+    } else if (kmode >= 3) {
+        text(F_MENU, k_msg[0] ? k_msg : "Starting", cx, py + 130, C_TEXT, 1);
+        int pct = k_total > 0 ? (int)((k_done - 1) * 100 / k_total) : 0; if (pct < 0) pct = 0;   /* il passo in corso non e' ancora finito */
+        rrect(bx, py + 170, bw, 16, 8, C_BADGE, 255);
+        rrect(bx, py + 170, 16 + (bw - 16) * pct / 100, 16, 8, C_PILL, 255);
+        snprintf(l, sizeof l, "Step %ld of %ld", k_done, k_total); if (k_total > 0) text(F_SMALL, l, bx, py + 208, C_SUB, 0);
+        text(F_SMALL, "Do not turn the console off.", cx, py + 256, warn, 1);
+    }
+}
+/* senza driver la pagina mostra solo 4 righe: modulo, kernel, driver, installa */
+static const int BT_ORD[10] = {0, 3, 1, 2, 4, 5, 6, 7, 8, 9};   /* ordine a schermo: Kernel al secondo posto */
+static int bt_vis(int i) { return bt_inst || i == 0 || i == 1 || i == 3 || i == 9; }
+static int bt_step(int d) { int p = 0; while (BT_ORD[p] != btsel) p++; do p = (p + d + 10) % 10; while (!bt_vis(BT_ORD[p])); return BT_ORD[p]; }
+static void draw_bt(int sel) {
+    if (btplay && btdev && SDL_GetQueuedAudioSize(btdev) == 0) bt_play_stop();   /* il pezzo e' finito */
+    static int bttop = 0;
+    const char *lab[10] = {"Bluetooth module", "Driver", "Service", "Kernel", "Bluetooth", "Headset", "Audio codec", "Apply codec", "Test music on headset", bt_inst ? "Uninstall Bluetooth driver" : "Install Bluetooth driver"};
+    static const char *SVC[5] = {"Not installed", "Running", "Stopped", "Broken - A to repair", "Starting..."};
+    char v2[80], v3[80]; snprintf(v2, sizeof v2, "%s", bt_on ? (bt_hs == 2 && bt_hsname[0] ? "On (connected)" : "On") : "Off");
+    if (bt_hs == 2) snprintf(v3, sizeof v3, "< %s - connected >", bt_hsname); else if (bt_hs == 1) snprintf(v3, sizeof v3, "< %s - A to connect >", bt_hsname); else snprintf(v3, sizeof v3, "%s", bt_on ? "None paired" : "");
+    char vc4[80]; snprintf(vc4, sizeof vc4, bt_inst ? "< %s >" : "%s", CODEC_NAME[bt_pick]);
+    const char *CK = "Checking...";
+    /* il codec che gira e' quello negoziato con le cuffie (bluealsa-aplay -l), non per forza quello scelto */
+    const char *want = bt_codec <= 2 ? "SBC" : bt_codec == 3 ? "AAC" : "LDAC";
+    int mism = bt_active[0] && strcmp(want, bt_active);
+    char apply_v[40]; if (bt_pick != bt_codec) snprintf(apply_v, sizeof apply_v, "Reconnects"); else if (!bt_active[0]) snprintf(apply_v, sizeof apply_v, bt_hs == 2 ? "Waiting for audio" : "Headset off"); else if (mism) snprintf(apply_v, sizeof apply_v, "Using %s", bt_active); else snprintf(apply_v, sizeof apply_v, "In use: %s", bt_active);
+    const char *val[10] = {!bt_known ? CK : bt_present ? "Present" : "Not found", !bt_known ? CK : bt_inst ? "Installed" : "Not installed", !bt_known ? CK : SVC[bt_svc], !bt_known ? CK : bt_kern == 1 ? "Supported" : bt_kern == 2 ? "Unsupported" : bt_kern == 3 ? "Compatible" : "Unknown", !bt_known ? "" : v2, v3, vc4, apply_v, btplay ? "Playing" : "", ""};
+    int dim[10] = {0, 0, bt_svc != 3, 0, !(bt_inst && bt_present), bt_hs == 0, !bt_inst, !bt_inst || bt_pick == bt_codec, bt_hs != 2, !bt_inst && !bt_payload};
+    int bottom = 0;
+    list_ha = "Select"; list_hb = "Back";
+    list_f1 = list_f2 = NULL;
+    char act[80]; snprintf(act, sizeof act, "This headset does not support %s.", want);
+    char act2[40]; snprintf(act2, sizeof act2, "Using %s instead.", bt_active);
+    if (bt_msg[0]) list_f1 = bt_msg;
+    else if (bt_chk == 1) list_f1 = !bt_known ? "Checking the Bluetooth setup..." : bt_svc == 4 ? NULL : "Updating...";
+    else if ((sel == 6 || sel == 7) && mism && bt_pick == bt_codec) { list_f1 = act; list_f2 = act2; }
+    else if (sel == 6) { list_f1 = CODEC_CAP[bt_pick]; list_f2 = CODEC_CAP2[bt_pick]; }
+    list_dot = bt_known && bt_svc == 1 ? 2 : -1;
+    int bad = bt_kern == 2 || bt_kern == 0;
+    if (!bt_inst) {
+        dim[9] = !bt_payload || bad;
+    }
+    int m[10], n = 0, vsel = 0;
+    for (int q = 0; q < 10; q++) { int i = BT_ORD[q]; if (bt_vis(i)) { if (i == sel) vsel = n; m[n++] = i; } }
+    const char *l2[10], *v2p[10]; int d2[10];
+    for (int i = 0; i < n; i++) { l2[i] = lab[m[i]]; v2p[i] = val[m[i]]; d2[i] = dim[m[i]]; }
+    bt_need_anim = list_panel("Bluetooth", n, l2, v2p, d2, vsel, &bttop, &bottom); list_dot = -1;
+    list_f1 = list_f2 = NULL;
+}
+static void draw_menu(int sel) {
+    static int mtop = 0;
+    const char *lab[NROWS], *val[NROWS]; int dim[NROWS] = {0};
+    for (int i = 0; i < NROWS; i++) { lab[i] = ROWS[i][0]; val[i] = ROWS[i][1]; }
+    int bottom = 0; list_ha = "Open"; list_hb = "Close";
+    list_panel("Toolbox", NROWS, lab, val, dim, sel, &mtop, &bottom);
 }
 
 /* prova dei tasti: legge i tasti "grezzi" del pad (numero del tasto, croce, stick), cosi' funziona anche sui cloni con mappe diverse */
@@ -731,7 +1065,7 @@ static void tri(int cx, int cy, int dx, int dy, Col c) {   /* piccolo triangolo 
 }
 static void draw_buttons(void) {
     panel("Buttons test");
-    int px = 40, py = 40;
+    int px = 40, py = 22;
     /* numeri del pad della R36S (portmaster/device.txt): A 1, B 0, X 2, Y 3, L1 4, R1 5, L2 6, R2 7, Select 8, Start 9, FN 10, L3 11, R3 12, croce 13-16 */
     #define ON(i) (pressed[i])
     #define FILL(i) (ON(i) ? C_PILL : C_BADGE)
@@ -776,7 +1110,7 @@ static void draw_buttons(void) {
     char l[64];
     snprintf(l, sizeof l, "L  X %d  Y %d", axis_val[0], axis_val[1]); text(F_SMALL, l, px + 280, py + 306, C_TEXT, 1);
     snprintf(l, sizeof l, "R  X %d  Y %d", axis_val[2], axis_val[3]); text(F_SMALL, l, px + 280, py + 332, C_TEXT, 1);
-    int fx = px + 56, fy = py + 400 - 28;
+    int fx = px + 150, fy = foot_cy();
     if (bprog > 0) {
         rrect(px + 36, fy - 8, 488, 16, 8, C_BADGE, 255);
         rrect(px + 36, fy - 8, 16 + (488 - 16) * bprog / 100, 16, 8, C_PILL, 255);
@@ -857,18 +1191,18 @@ static void bulb(int cx, int cy, int on, Col c) {
 
 static void draw_ledfind(void) {
     panel("LED");
-    int px = 40, py = 40, pw = 560, ph = 400;
+    int px = 15, py = 40, pw = 610, ph = 400;
     bulb(px + pw / 2, py + 150, 0, C_BADGE);
-    if (curcand < 0) { text(F_ROW, "Looking for the light...", px + pw / 2, py + 230, C_TEXT, 1); }
+    if (curcand < 0) { text(F_MENU, "Looking for the light...", px + pw / 2, py + 230, C_TEXT, 1); }
     else {
         char l[96];
         snprintf(l, sizeof l, "Look at the light on your console");
-        text(F_ROW, l, px + pw / 2, py + 232, C_TEXT, 1);
-        text(F_ROW, ledcombo == 3 ? "Is the light on now?" : "Is the light red now?", px + pw / 2, py + 268, C_TEXT, 1);
+        text(F_MENU, l, px + pw / 2, py + 232, C_TEXT, 1);
+        text(F_MENU, ledcombo == 3 ? "Is the light on now?" : "Is the light red now?", px + pw / 2, py + 268, C_TEXT, 1);
         snprintf(l, sizeof l, "Test %d of %d: %s", curcand + 1, ncand, cands[curcand].name);
         text(F_SMALL, l, px + pw / 2, py + 306, C_SUB, 1);
     }
-    int fx = px + 56, fy = py + ph - 30;
+    int fx = px + 120, fy = foot_cy();
     hint(&fx, fy, "A", "Yes"); hint(&fx, fy, "B", "No, try next");
 }
 
@@ -876,78 +1210,79 @@ static const Col COL_RED = {232, 66, 54}, COL_GREEN = {46, 190, 120}, COL_BLUE =
 
 static void draw_ledask(int sel) {
     panel("LED");
-    int px = 40, py = 40, pw = 560, ph = 400;
-    text(F_ROW, "Which colors does your light show?", px + pw / 2, py + 108, C_TEXT, 1);
+    int px = 15, py = 40, pw = 610;
+    text(F_SMALL, "Which colors does your light show?", px + pw / 2, py + 96, C_SUB, 1);
     const char *lab[3] = {"Red and green", "Red and blue", "Only red"};
     Col a[3] = {COL_GREEN, COL_BLUE, COL_RED};
     for (int i = 0; i < 3; i++) {
-        int y = py + 140 + i * 52;
-        Col tc = C_TEXT;
-        if (sel == i) { rrect(px + 16, y, pw - 32, 44, U(14), C_PILL, 255); tc = C_PILLTEXT; }
-        text(F_ROW, lab[i], px + 36, y + 22, tc, 0);
-        rrect(px + pw - 84, y + 11, 22, 22, 11, COL_RED, 255);                 /* i colori, come li vedi sulla console */
-        if (i < 2) rrect(px + pw - 56, y + 11, 22, 22, 11, a[i], 255);
+        int y = py + 112 + i * NROW_H;
+        Col tc = C_SOFT;
+        if (sel == i) { nrow_bg(px, pw, y, C_PILL); tc = C_PILLTEXT; }
+        text(F_MENU, lab[i], px + 35, y + NROW_H / 2, tc, 0);
+        rrect(px + pw - 35 - 22 - (i < 2 ? 28 : 0), y + NROW_H / 2 - 11, 22, 22, 11, COL_RED, 255);   /* i colori, come li vedi sulla console */
+        if (i < 2) rrect(px + pw - 35 - 22, y + NROW_H / 2 - 11, 22, 22, 11, a[i], 255);
     }
-    text(F_SMALL, "The light is red when charging", px + pw / 2, py + 312, C_SUB, 1);
-    text(F_SMALL, "Saved for ZyperOS too (LED Lights > Color)", px + pw / 2, py + 336, C_SUB, 1);
-    int fx = px + 56, fy = py + ph - 30;
+    text(F_SMALL, "The light is red when charging", px + pw / 2, py + 112 + 3 * NROW_H + 22, C_SUB, 1);
+    text(F_SMALL, "Saved for ZyperOS too (LED Lights > Color)", px + pw / 2, py + 112 + 3 * NROW_H + 46, C_SUB, 1);
+    int fx = px + 120, fy = foot_cy();
     hint(&fx, fy, "A", "Choose"); hint(&fx, fy, "B", "Back");
 }
 
 static void draw_ledcolor(int sel) {
     panel("LED");
-    int px = 40, py = 40, pw = 560, ph = 400;
+    int px = 15, py = 40, pw = 610, ph = 400;
     Col other = ledcombo == 2 ? COL_BLUE : COL_GREEN;
-    int single = ledcombo == 3, both = ledother >= 0;
+    int single = ledcombo == 3, both = 0;   /* "Both" tolto: non funziona su tutte le board */
     Col mix = {(COL_RED.r + other.r) / 2, (COL_RED.g + other.g) / 2, (COL_RED.b + other.b) / 2};
     Col cur = ledval == 2 ? mix : ledval ? COL_RED : single ? C_BADGE : other;
     bulb(px + pw / 2, py + 130, 1, cur);
     const char *lab[3] = {"Red", single ? "Off" : ledcombo == 2 ? "Blue" : "Green", "Both"};
     int n = both ? 3 : 2;
     for (int i = 0; i < n; i++) {
-        int y = py + 190 + i * 46;
-        Col tc = C_TEXT;
-        if (sel == i) { rrect(px + 16, y, pw - 32, 40, U(14), C_PILL, 255); tc = C_PILLTEXT; }
-        text(F_ROW, lab[i], px + 36, y + 20, tc, 0);
-        if (i == 0 || (!single && i == 1)) rrect(px + pw - 84, y + 9, 22, 22, 11, i == 0 ? COL_RED : other, 255);
-        if (i == 2) { rrect(px + pw - 84, y + 9, 22, 22, 11, COL_RED, 255); rrect(px + pw - 56, y + 9, 22, 22, 11, other, 255); }
+        int y = py + 190 + i * NROW_H;
+        Col tc = C_SOFT;
+        if (sel == i) { nrow_bg(px, pw, y, C_PILL); tc = C_PILLTEXT; }
+        text(F_MENU, lab[i], px + 35, y + NROW_H / 2, tc, 0);
+        if (i == 0 || (!single && i == 1)) rrect(px + pw - 35 - 22, y + NROW_H / 2 - 11, 22, 22, 11, i == 0 ? COL_RED : other, 255);
+        if (i == 2) { rrect(px + pw - 35 - 50, y + NROW_H / 2 - 11, 22, 22, 11, COL_RED, 255); rrect(px + pw - 35 - 22, y + NROW_H / 2 - 11, 22, 22, 11, other, 255); }
     }
     char l[96]; if (ledmsg[0]) snprintf(l, sizeof l, "%s", ledmsg); else snprintf(l, sizeof l, "Using: %s", curcand >= 0 ? cands[curcand].name : "-");
-    text(F_SMALL, l, px + pw / 2, py + 342, C_SUB, 1);
-    int fx = px + 56, fy = py + ph - 24;
+    text(F_SMALL, l, px + pw / 2, py + 300, C_SUB, 1);
+    int fx = px + 60, fy = foot_cy();
     hint(&fx, fy, "A", "Choose"); hint(&fx, fy, "Start", "Light colors"); hint(&fx, fy, "B", "Back");
 }
 
 static void draw_dtb(void) {
     panel(dtbmode ? "Change board" : "Change panel");
-    int px = 40, py = 40, pw = 560, ph = 400, rows = 5, rh = 38;
-    if (!ndtb) { text(F_ROW, bootdir[0] ? "No overlays found" : "The boot partition is not mounted", px + pw / 2, py + 200, C_SUB, 1); }
+    int px = 15, py = 40, pw = 610, ph = 400, rows = 5, rh = NROW_H;
+    if (!ndtb) { text(F_MENU, bootdir[0] ? "No overlays found" : "The boot partition is not mounted", px + pw / 2, py + 200, C_SUB, 1); }
     if (dtbsel < dtbtop) dtbtop = dtbsel;
     if (dtbsel >= dtbtop + rows) dtbtop = dtbsel - rows + 1;
     for (int i = 0; i < rows && dtbtop + i < ndtb; i++) {
-        int k = dtbtop + i, y = py + 86 + i * (rh + 4);
+        int k = dtbtop + i, y = py + 82 + i * rh;
         DtbEntry *x = &dtbs[k];
-        Col tc = x->same ? C_TEXT : C_BADGE, vc = x->same ? C_SUB : C_BADGE;   /* ingrigito: schermo diverso */
+        Col tc = x->same ? C_SOFT : C_BADGE, vc = x->same ? C_SUB : C_BADGE;   /* ingrigito: schermo diverso */
         if (!x->same) { tc = dark ? (Col){90, 94, 92} : (Col){168, 168, 158}; vc = tc; }
-        if (k == dtbsel) { rrect(px + 16, y, pw - 32, rh, U(14), x->same ? C_PILL : C_BADGE, 255); if (x->same) tc = vc = C_PILLTEXT; }
-        text(F_ROW, x->label, px + 36, y + rh / 2, tc, 0);
+        if (k == dtbsel) { nrow_bg(px, pw, y, x->same ? C_PILL : C_BADGE); if (x->same) tc = vc = C_PILLTEXT; }
+        text(F_MENU, x->label, px + 35, y + rh / 2, tc, 0);
         char v[48]; if (dtbmode) snprintf(v, sizeof v, "%s%s", k == dtbcur ? "In use  " : "", x->note); else snprintf(v, sizeof v, "%s%dx%d", k == dtbcur ? "In use  " : "", x->w, x->h);
-        text(F_SMALL, v, px + pw - 36, y + rh / 2, vc, 2);
+        text(F_MENU, v, px + pw - 35, y + rh / 2, vc, 2);
     }
     SDL_SetRenderDrawColor(R, C_SUB.r, C_SUB.g, C_SUB.b, 255);   /* frecce: c'e' altro sopra o sotto */
-    if (dtbtop > 0) for (int i = 0; i < 6; i++) SDL_RenderDrawLine(R, px + pw / 2 - i, py + 80 + i, px + pw / 2 + i, py + 80 + i);
-    if (dtbtop + rows < ndtb) for (int i = 0; i < 6; i++) SDL_RenderDrawLine(R, px + pw / 2 - i, py + 86 + rows * (rh + 4) + 4 - i, px + pw / 2 + i, py + 86 + rows * (rh + 4) + 4 - i);
+    if (dtbtop > 0) for (int i = 0; i < 6; i++) SDL_RenderDrawLine(R, px + pw / 2 - i, py + 76 + i, px + pw / 2 + i, py + 76 + i);
+    if (dtbtop + rows < ndtb) for (int i = 0; i < 6; i++) SDL_RenderDrawLine(R, px + pw / 2 - i, py + 82 + rows * rh + 6 - i, px + pw / 2 + i, py + 82 + rows * rh + 6 - i);
     char l[100];
     if (ndtb && !dtbs[dtbsel].same) snprintf(l, sizeof l, "Grey: may stop the console from starting");
     else if (dtbmode) snprintf(l, sizeof l, "This console says: %s", boardseen[0] ? boardseen : "-");
     else snprintf(l, sizeof l, "Change a screen only to match your console");
     text(F_SMALL, l, px + pw / 2, py + ph - 70, C_SUB, 1);
-    int fx = px + 56, fy = py + ph - 30;
+    int fx = px + 120, fy = foot_cy();
     hint(&fx, fy, "A", "Select"); hint(&fx, fy, "B", "Back");
 }
 
 static void draw(int sel) {
-    if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else draw_screen();
+    list_moving = 0;
+    if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else if (page == P_BT) draw_bt(btsel); else if (page == P_KCONF) draw_kconf(); else if (page == P_KDL) draw_kdl(); else draw_screen();
     SDL_RenderPresent(R);
 }
 
@@ -962,6 +1297,8 @@ int main(int argc, char **argv) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) || TTF_Init()) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 3; }
     pad_init();
     led_scan(); led_load(); if (curcand < 0 || !ledcombo) led_autodetect();
+    else if (ledcombo != 3 && ledother < 0)   /* scelta salvata: ritrova il secondo LED (blu/verde) per "Both" */
+        for (int i = 0; i < ncand; i++) if (cands[i].gpio < 0 && i != curcand && strstr(cands[i].name, ledcombo == 2 ? "blue" : "green")) ledother = i;
     SDL_JoystickEventState(SDL_ENABLE);
     for (int i = 0; i < SDL_NumJoysticks(); i++) { SDL_Joystick *j = SDL_JoystickOpen(i); if (j && SDL_JoystickNumButtons(j) > nbuttons) nbuttons = SDL_JoystickNumButtons(j); }
     const char *shot = getenv("TOOLBOX_SHOT");
@@ -980,12 +1317,13 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < sizeof dirs / sizeof *dirs && !F_ROW; i++) {
         if (!dirs[i]) continue;
         snprintf(p, sizeof p, "%s/title.ttf", dirs[i]); F_TITLE = TTF_OpenFont(p, 30);
-        snprintf(p, sizeof p, "%s/menu.ttf", dirs[i]);  F_ROW = TTF_OpenFont(p, 22); F_SMALL = TTF_OpenFont(p, 18); F_TINY = TTF_OpenFont(p, 14);
+        snprintf(p, sizeof p, "%s/menu.ttf", dirs[i]);  F_ROW = TTF_OpenFont(p, 22); F_SMALL = TTF_OpenFont(p, 18); F_TINY = TTF_OpenFont(p, 14); F_LABEL = TTF_OpenFont(p, 34); F_MENU = TTF_OpenFont(p, 31);
     }
     if (!F_ROW) { /* altri sistemi (dArkOS): un font qualunque, ma l'aspetto resta quello di ZyperOS */
         const char *fb = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
-        F_TITLE = TTF_OpenFont(fb, 30); F_ROW = TTF_OpenFont(fb, 22); F_SMALL = TTF_OpenFont(fb, 18); F_TINY = TTF_OpenFont(fb, 14);
+        F_TITLE = TTF_OpenFont(fb, 30); F_ROW = TTF_OpenFont(fb, 22); F_SMALL = TTF_OpenFont(fb, 18); F_TINY = TTF_OpenFont(fb, 14); F_LABEL = TTF_OpenFont(fb, 34); F_MENU = TTF_OpenFont(fb, 31);
     }
+    if (!F_LABEL) F_LABEL = F_TITLE; if (!F_MENU) F_MENU = F_ROW;
     if (!F_TITLE || !F_ROW || !F_SMALL) { fprintf(stderr, "font non trovato\n"); return 3; }
     int sel = getenv("TOOLBOX_SELECT") ? atoi(getenv("TOOLBOX_SELECT")) : 0;
     const char *pg = getenv("TOOLBOX_PAGE");   /* prove: buttons|screen, TOOLBOX_PATTERN=n, TOOLBOX_PRESSED=1,3 */
@@ -993,7 +1331,12 @@ int main(int argc, char **argv) {
     if (pg && !strcmp(pg, "screen")) page = P_SCREEN;
     if (getenv("TOOLBOX_SAVELIGHT")) { ledcombo = atoi(getenv("TOOLBOX_SAVELIGHT")); light_save(); page = P_LEDCOLOR; ledval = 1; }   /* prova senza console */
     if (pg && !strcmp(pg, "about")) page = P_ABOUT;
+    if (pg && !strcmp(pg, "bt")) { page = P_BT; bt_refresh(); while (bt_chk != 2) SDL_Delay(5); bt_check_poll(); if (getenv("TOOLBOX_INST")) { bt_payload = 1; bt_present = 1;  bt_inst = atoi(getenv("TOOLBOX_INST")); if (bt_inst) bt_svc = 1; } if (getenv("TOOLBOX_KERN")) { bt_kern = atoi(getenv("TOOLBOX_KERN")); } if (getenv("TOOLBOX_SELECT")) btsel = atoi(getenv("TOOLBOX_SELECT")); }
     if (pg && !strcmp(pg, "audio")) page = P_AUDIO;
+    if (getenv("TOOLBOX_KMODE")) kmode = atoi(getenv("TOOLBOX_KMODE"));
+    if (getenv("TOOLBOX_KERN")) bt_kern = atoi(getenv("TOOLBOX_KERN"));
+    if (pg && !strcmp(pg, "kconf")) { page = P_KCONF; if (getenv("TOOLBOX_APROG")) aprog = atoi(getenv("TOOLBOX_APROG")); }
+    if (pg && !strcmp(pg, "kdl")) { page = P_KDL; snprintf(k_stage, sizeof k_stage, "%s", getenv("TOOLBOX_STAGE") ? getenv("TOOLBOX_STAGE") : "download"); k_total = 8; k_done = atoi(getenv("TOOLBOX_PCT") ? getenv("TOOLBOX_PCT") : "4"); snprintf(k_msg, sizeof k_msg, "%s", getenv("TOOLBOX_MSG") ? getenv("TOOLBOX_MSG") : "Done."); }
     if (pg && !strcmp(pg, "board")) { dtbmode = 1; board_load(); page = P_DTB; }
     if (pg && !strcmp(pg, "dtb")) { dtb_load(); page = P_DTB; if (getenv("TOOLBOX_DTBSEL")) dtbsel = atoi(getenv("TOOLBOX_DTBSEL")); }
     if (getenv("TOOLBOX_CONFIRM")) { cfrow = atoi(getenv("TOOLBOX_CONFIRM")); page = P_CONFIRM; confirm_mode = atoi(getenv("TOOLBOX_CMODE")); if (getenv("TOOLBOX_APPLY")) { apply_choice(); confirm_mode = 3; } }
@@ -1010,32 +1353,43 @@ int main(int argc, char **argv) {
         return 0;
     }
     Uint32 bdown = 0;   /* B tenuto premuto nella prova dei tasti: 1,2 s per uscire (B e' anche un tasto da provare) */
-    typedef struct { int ovl, page, sel, pattern, hat, ledval, curcand, dtbsel, bprog, pressed[32], axis[8]; char last[64]; } Snap;
+    typedef struct { int bt, ovl, page, sel, pattern, hat, ledval, curcand, dtbsel, bprog, pressed[32], axis[8]; char last[64]; } Snap;
     Uint32 adown = 0;   /* A tenuto per confermare un cambio che non corrisponde alla console */
     int escblock = 0;   /* dopo la chiusura col B tenuto, il B ancora giu non deve chiudere anche il programma */
     Snap prev, now;
     memset(&prev, 0xff, sizeof prev);
     for (SDL_Event e;;) {
-        int got = SDL_WaitEventTimeout(&e, 40);
+        int got = SDL_WaitEventTimeout(&e, list_moving ? 8 : 40);   /* in movimento ridisegna spesso: la placca deve scivolare, non saltare */
+        { static char lm[120]; static Uint32 lt;   /* i messaggi spariscono da soli e tornano i tasti A e B */
+          if (strcmp(lm, bt_msg)) { snprintf(lm, sizeof lm, "%s", bt_msg); lt = SDL_GetTicks(); }
+          else if (bt_msg[0] && page == P_BT && !bt_busy && !btplay && SDL_GetTicks() - lt > 3500) { bt_msg[0] = 0; lm[0] = 0; btver++; } }
         aprog = adown ? (int)((SDL_GetTicks() - adown) * 100 / 3000) : 0;
         if (aprog > 100) aprog = 100;
-        if (adown && SDL_GetTicks() - adown > 3000) { adown = 0; aprog = 0; apply_choice(); confirm_mode = 3; got = 0; }
+        if (adown && SDL_GetTicks() - adown > 3000) { adown = 0; aprog = 0; if (page == P_KCONF) { drv_start(kmode); } else if (page == P_KDL) { sync(); if (system("reboot")) {} } else { apply_choice(); confirm_mode = 3; } got = 0; }
         bprog = bdown ? (int)((SDL_GetTicks() - bdown) * 100 / 1200) : 0;
         if (bprog > 100) bprog = 100;
         if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; sel = 3; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
+        if (page == P_KDL) { drv_poll(); if (k_ver != 0) { btver += k_ver; k_ver = 0; } }
+        if (page == P_BT) { bt_run_poll(); if (bt_need_anim) btver++; }
+        if (list_moving) btver++;   /* la placca scivola: ridisegna finche' si muove */
         if (!got) {
             memset(&now, 0, sizeof now);
             now.page = page; now.sel = sel; now.pattern = pattern; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
-            memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
+            now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
             if (memcmp(&now, &prev, sizeof now)) { prev = now; draw(sel); }
             continue;
         }
         do {
+        if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_UP || e.key.keysym.sym == SDLK_DOWN)) {   /* tasto tenuto: la glide si accorcia (120 ms a 90 ms di ripetizione, 66 a 50, 40 a 30) */
+            static Uint32 lastnav = 0; Uint32 nw = SDL_GetTicks(), ev = nw - lastnav; lastnav = nw;
+            glide_ms = ev >= 90 ? 120 : ev < 30 ? 40 : (int)(120 * ev / 90);
+        }
         if (e.type == SDL_KEYUP && e.key.keysym.sym == SDLK_RETURN) { adown = 0; aprog = 0; }
         if (e.type == SDL_KEYUP && e.key.keysym.sym == SDLK_ESCAPE) escblock = 0;
         if (e.type == SDL_JOYBUTTONUP && e.jbutton.button == 0) escblock = 0;
         if (escblock && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) continue;
         if (e.type == SDL_QUIT) goto quit;
+        if (page == P_BT && (bt_busy || bt_chk == 1) && (e.type == SDL_KEYDOWN || e.type == SDL_JOYBUTTONDOWN)) continue;   /* un comando e' in corso */
         if (page == P_BUTTONS) {
             if (e.type == SDL_JOYBUTTONDOWN || e.type == SDL_JOYBUTTONUP) {
                 int dn = e.type == SDL_JOYBUTTONDOWN;
@@ -1080,14 +1434,74 @@ int main(int argc, char **argv) {
                     if (dtbsel == dtbcur) { confirm_mode = 3; snprintf(cfmsg, sizeof cfmsg, "Already in use."); }
                     else confirm_mode = dtbs[dtbsel].same ? 1 : 2;
                 }
+            } else if (page == P_BT) {
+                if (k == SDLK_ESCAPE) { bt_play_stop(); page = P_MENU; sel = 6; }
+                if (k == SDLK_UP) { btsel = bt_step(-1); bt_msg[0] = 0; btver++; }
+                if (k == SDLK_DOWN) { btsel = bt_step(1); bt_msg[0] = 0; btver++; }
+                if ((k == SDLK_LEFT || k == SDLK_RIGHT) && btsel == 5 && bt_on && bt_hs) { bt_msg[0] = 0; bt_run(k == SDLK_RIGHT ? "pick next" : "pick prev", "", ""); bt_msg[0] = 0; btver++; }
+                if ((k == SDLK_LEFT || k == SDLK_RIGHT) && btsel == 6 && bt_inst) { bt_pick = (bt_pick + (k == SDLK_RIGHT ? 1 : NCODEC - 1)) % NCODEC; btver++; }
+                if (k == SDLK_RETURN && !e.key.repeat) {
+                    if (!bt_inst && (btsel == 1 || btsel == 2)) { snprintf(bt_msg, sizeof bt_msg, "Not installed. Use Install Bluetooth driver below."); btver++; }
+                    if (btsel == 0) { snprintf(bt_msg, sizeof bt_msg, bt_present ? (bt_kern == 2 || bt_kern == 0 ? "Realtek RTL8723BU found. Kernel not compatible." : "Realtek RTL8723BU found. Compatible.") : "No Bluetooth chip found on the USB port."); btver++; }
+                    else if (btsel == 2) {
+                        if (bt_svc == 3) bt_run("repair", "Repaired. Restart to use the Bluetooth menu.", "Could not repair it.");
+                        else { snprintf(bt_msg, sizeof bt_msg, bt_svc == 0 ? "Install the Bluetooth driver first." : bt_svc == 1 ? "The service is running." : "Turn Bluetooth on to start it."); btver++; }
+                    }
+                    if (btsel == 3) {   /* Kernel: solo informativa */
+                        if (bt_kern == 2) { snprintf(bt_msg, sizeof bt_msg, "Unsupported: %s.", bt_kwhy[0] ? bt_kwhy : "unknown reason"); btver++; }
+                        else if (bt_kern == 3) { snprintf(bt_msg, sizeof bt_msg, bt_kok ? "Compatible, and you confirmed it." : "Compatible but not tested. You confirm when you install."); btver++; }
+                        else { snprintf(bt_msg, sizeof bt_msg, bt_kern == 1 ? "This kernel is tested with the Bluetooth driver." : "Could not tell which kernel this is%s%s.", bt_kwhy[0] ? ": " : "", bt_kwhy); btver++; }
+                    }
+                    if (btsel == 4) {
+                        if (!bt_inst) { snprintf(bt_msg, sizeof bt_msg, "Install the Bluetooth driver first."); btver++; }
+                        else if (!bt_present) { snprintf(bt_msg, sizeof bt_msg, "No Bluetooth chip found on the USB port."); btver++; }
+                        else if (bt_on) { bt_play_stop(); bt_run("stop", "Bluetooth is off.", "Could not turn it off."); }
+                        else bt_run("start", "Bluetooth is on.", "Could not turn it on.");
+                    }
+                    if (btsel == 5) {
+                        if (bt_hs == 0) { snprintf(bt_msg, sizeof bt_msg, bt_on ? "No paired headset. Pair one in ZyperOS." : "Turn Bluetooth on first."); btver++; }
+                        else if (bt_hs == 2) { bt_play_stop(); bt_run("disconnect", "Headset disconnected.", "Could not disconnect."); }
+                        else bt_run("connect", "Headset connected.", "Could not connect. Is it on?");
+                    }
+                    if (btsel == 6) { snprintf(bt_msg, sizeof bt_msg, "Use left / right to choose, then Apply codec."); btver++; }
+                    if (btsel == 7) {
+                        if (!bt_inst) { snprintf(bt_msg, sizeof bt_msg, "Install the Bluetooth driver first."); btver++; }
+                        else if (bt_pick == bt_codec) { snprintf(bt_msg, sizeof bt_msg, "This codec is already in use."); btver++; }
+                        else { char a[40]; bt_play_stop(); snprintf(a, sizeof a, "codec %s", CODEC_ID[bt_pick]);
+                               bt_run(a, "Codec applied. Headset reconnecting...", "Could not change it."); }
+                    }
+                    if (btsel == 8) {
+                        if (bt_hs != 2) { snprintf(bt_msg, sizeof bt_msg, "Connect a headset first."); btver++; }
+                        else if (btplay) { bt_play_stop(); snprintf(bt_msg, sizeof bt_msg, "Stopped."); btver++; } else { bt_msg[0] = 0; bt_play_start(); btver++; }
+                    }
+                    if (btsel == 9) {
+                        bt_play_stop();
+                        if (bt_inst) { kmode = 4; aprog = 0; adown = 0; page = P_KCONF; }
+                        else if (!bt_payload) { snprintf(bt_msg, sizeof bt_msg, "This Toolbox has no driver files."); btver++; }
+                        else if (bt_kern == 2) { snprintf(bt_msg, sizeof bt_msg, "Cannot install: %s.", bt_kwhy[0] ? bt_kwhy : "unsupported kernel"); btver++; }
+                        else if (bt_kern == 0) { snprintf(bt_msg, sizeof bt_msg, "Could not tell if this kernel works%s%s.", bt_kwhy[0] ? ": " : "", bt_kwhy); btver++; }
+                        else { kmode = 3; aprog = 0; adown = 0; page = P_KCONF; }
+                    }
+                }
             } else if (page == P_AUDIO) {
                 if (k == SDLK_ESCAPE) { audio_close(); page = P_MENU; sel = 1; }
                 if (k == SDLK_UP) audiosel = (audiosel + 3) % 4;
                 if (k == SDLK_DOWN) audiosel = (audiosel + 1) % 4;
                 if (k == SDLK_RETURN && !e.key.repeat && adev) { amode = amode == audiosel + 1 ? 0 : audiosel + 1; at = 0; }
             } else if (page == P_ABOUT) {
-                if (k == SDLK_ESCAPE) { page = P_MENU; sel = 6; }
+                if (k == SDLK_ESCAPE) { page = P_MENU; sel = 7; }
                 if (k == SDLK_RETURN && !e.key.repeat) { iconstyle = (iconstyle + 1) % 3; icon_apply(); }
+            } else if (page == P_KCONF) {
+                if (k == SDLK_ESCAPE) { page = P_BT; adown = 0; aprog = 0; btver++; }
+                else if (k == SDLK_RETURN && !e.key.repeat) adown = SDL_GetTicks();
+            } else if (page == P_KDL) {
+                int fin = !strcmp(k_stage, "done") || !strcmp(k_stage, "error") || !strcmp(k_stage, "cancelled");
+                if (!fin) { /* i passi sono brevi e non si interrompono */ }
+                else
+                if (k == SDLK_ESCAPE) {
+                    if (fin) { page = P_BT; bt_known = 0; bt_refresh(); }
+                }
+                else if (k == SDLK_RETURN && !e.key.repeat && !strcmp(k_stage, "done")) adown = SDL_GetTicks();
             } else if (page == P_CONFIRM) {
                 if (k == SDLK_ESCAPE) { page = P_DTB; adown = 0; aprog = 0; }
                 else if (k == SDLK_RETURN && !e.key.repeat) {
@@ -1097,7 +1511,7 @@ int main(int argc, char **argv) {
                 }
             } else if (page == P_LEDCOLOR) {
                 if (k == SDLK_ESCAPE) { led_restore(); page = P_MENU; sel = 0; }
-                int nsel = ledother >= 0 ? 3 : 2;
+                int nsel = 2;
                 if (k == SDLK_UP) sel = (sel + nsel - 1) % nsel;
                 if (k == SDLK_DOWN) sel = (sel + 1) % nsel;
                 if (k == SDLK_UP || k == SDLK_DOWN || k == SDLK_RETURN) { ledval = sel == 0 ? 1 : sel == 1 ? 0 : 2; apply_led(ledval); }
@@ -1111,14 +1525,14 @@ int main(int argc, char **argv) {
                 if (k == SDLK_UP) sel = (sel + NROWS - 1) % NROWS;
                 if (k == SDLK_DOWN) sel = (sel + 1) % NROWS;
                 if (k == SDLK_RETURN) { if (sel == 0) { ledmsg[0] = 0; light_load(); if (!ledcombo) { page = P_LEDASK; sel = 0; } else if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); } else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; } }
-                    if (sel == 1) { page = P_AUDIO; audiosel = 0; audio_open(); } if (sel == 2) { page = P_SCREEN; pattern = 0; screen_t0 = SDL_GetTicks(); } if (sel == 4) { dtbmode = 0; dtb_load(); page = P_DTB; } if (sel == 5) { dtbmode = 1; board_load(); page = P_DTB; } if (sel == 6) page = P_ABOUT;
+                    if (sel == 1) { page = P_AUDIO; audiosel = 0; audio_open(); } if (sel == 2) { page = P_SCREEN; pattern = 0; screen_t0 = SDL_GetTicks(); } if (sel == 4) { dtbmode = 0; dtb_load(); page = P_DTB; } if (sel == 5) { dtbmode = 1; board_load(); page = P_DTB; } if (sel == 6) { page = P_BT; btsel = 0; bt_msg[0] = 0; bt_known = 0; bt_refresh(); } if (sel == 7) page = P_ABOUT;
                     if (sel == 3) { page = P_BUTTONS; memset(pressed, 0, sizeof pressed); last[0] = 0; hat = 0; } }
             }
         }
         } while (SDL_PollEvent(&e));   /* tutti gli eventi in coda, poi un solo disegno, e solo se qualcosa si vede cambiato */
         memset(&now, 0, sizeof now);
         now.page = page; now.sel = sel; now.pattern = pattern; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
-        memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
+        now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
         if (memcmp(&now, &prev, sizeof now)) { prev = now; draw(sel); }
     }
 quit:
