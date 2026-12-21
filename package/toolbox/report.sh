@@ -5,9 +5,9 @@
 # POSIX sh + busybox: every command may be missing, slow ones get a short timeout.
 # PRIVACY: the whole text goes through san() before it is written. No Wi-Fi names, passwords, MAC (only the vendor part stays),
 # IP addresses, serial numbers, host or user names. The sources are never copied whole: only the lines listed below.
-# Tests: R_SYS, R_PROC, R_ETC (fake /sys, /proc, /etc), R_SD (SD card), TOOLBOX_BOOT (folder with r36s-boot.txt), USERDATA_PATH, PATH with fake commands.
+# Tests: R_SYS, R_PROC, R_ETC (fake /sys, /proc, /etc), R_SD (SD card), R_PORTS (Roms/Ports), TOOLBOX_BOOT (folder with r36s-boot.txt), USERDATA_PATH, PATH with fake commands.
 APP=$(cd "$(dirname "$0")" && pwd)
-SYS=${R_SYS:-/sys}; PRC=${R_PROC:-/proc}; ETC=${R_ETC:-/etc}; SD=${R_SD:-/mnt/SDCARD}
+SYS=${R_SYS:-/sys}; PRC=${R_PROC:-/proc}; ETC=${R_ETC:-/etc}; SD=${R_SD:-/mnt/SDCARD}; PORTS=${R_PORTS:-/mnt/SDCARD/Roms/Ports}
 if [ -z "$USERDATA_PATH" ]; then
   USERDATA_PATH=/mnt/SDCARD/.userdata/r36s
   for d in /mnt/SDCARD/.userdata/*/; do [ -f "${d}boot.env" ] && { USERDATA_PATH=${d%/}; break; }; done
@@ -25,10 +25,14 @@ kv() { printf '%s: %s\n' "$1" "$2"; }
 HOSTN=$(cat "$PRC/sys/kernel/hostname" 2> /dev/null; hostname 2> /dev/null)
 san() {
   hn=$(printf '%s\n' "$HOSTN" | sed -n '1p' | sed 's/[^A-Za-z0-9_.-]//g')
-  sed -e 's#input: .* as /devices/virtual/#input: Bluetooth device as /devices/virtual/#' \
+  # the default host names of these consoles are not personal (and are part of useful names: r36s-boot.txt, .userdata/r36s/): left alone
+  printf '%s\n' "$hn" | grep -q -i -E '^(r3[0-9][a-z0-9]*|r35[a-z0-9]*|rg[0-9][a-z0-9]*|zyperos|rk[0-9]+|odroid[a-z0-9-]*|localhost|linux|buildroot|retro[a-z0-9-]*|anbernic[a-z0-9-]*)$' && hn=
+  sed -e 's/^sys_wpa_supplicant=\([01]\)$/sys_WPASVC=\1/' \
+      -e 's#input: .* as /devices/virtual/#input: Bluetooth device as /devices/virtual/#' \
       -e 's#\(BLUETOOTH HID [^[]*\)\[[^]]*\]#\1[device]#' |
   grep -v -i -E 'serial|ssid|passw|psk|wpa_|secret|token|credential|associat|authenticat|deauth|bssid|iccid|imei|paired|connected to|bluetoothctl|hcitool|device [0-9a-f]{2}:[0-9a-f]{2}' |
   awk '!(tolower($0) ~ /avrcp/ && $0 !~ /^Bluetooth device \(AVRCP\)$/)' |
+  sed -e 's/^sys_WPASVC=/sys_wpa_supplicant=/' |   # only the service name (a 0 or 1): the filter above drops every other wpa_ line
   sed -e 's/\([0-9A-Fa-f]\{1,4\}:\)\{7\}[0-9A-Fa-f]\{1,4\}/ipv6/g' \
       -e 's/[0-9A-Fa-f]\{1,4\}\(:[0-9A-Fa-f]\{1,4\}\)*::[0-9A-Fa-f:]*/ipv6/g' \
       -e 's/::[0-9A-Fa-f]\{1,4\}\(:[0-9A-Fa-f]\{1,4\}\)*/ipv6/g' \
@@ -45,6 +49,18 @@ body() {
   su=$(sed -n 's/^update //p' "$ETC/zyperos/system" 2> /dev/null | head -1); [ -n "$su" ] && kv "ZyperOS update level" "$su"
   kv "Report made" "$(date '+%Y-%m-%d %H:%M' 2> /dev/null)"
   kv "Uptime" "$(awk '{s=int($1); printf "%dd %02dh %02dm", s/86400, (s%86400)/3600, (s%3600)/60}' "$PRC/uptime" 2> /dev/null)"
+
+  sec "How Toolbox was installed"
+  # only: the store's state file has the key "toolbox" at the top level (nothing else from it is read or written), store present, store version
+  st=$USERDATA_PATH/.r36s-store.json; via="by hand (Ports)"
+  if [ -f "$st" ]; then
+    if command -v python3 > /dev/null 2>&1; then
+      python3 -c 'import json,sys; sys.exit(0 if "toolbox" in json.load(open(sys.argv[1])) else 1)' "$st" 2> /dev/null && via="R36S Store"
+    else grep -q '"toolbox"[[:space:]]*:' "$st" 2> /dev/null && via="R36S Store"; fi
+  fi
+  kv "Installed with" "$via"
+  if [ -f "$PORTS/R36S Store.sh" ] || [ -d "$PORTS/r36s-store" ]; then kv "R36S Store present" "yes"; else kv "R36S Store present" "no"; fi
+  sver=$(sed -n '1p' "$PORTS/r36s-store/store-version.txt" 2> /dev/null | tr -cd '0-9A-Za-z._-'); [ -n "$sver" ] && kv "Store version" "$sver"
 
   sec "Device"
   kv "Model" "$(rd "$PRC/device-tree/model")"
