@@ -140,6 +140,17 @@ static void hint(int *x, int y, const char *key, const char *label) { /* cerchie
     *x += kw + 8 + w + 22;
 }
 
+static int hint_w(const char *key, const char *label) { int w = 0; TTF_SizeUTF8(F_SMALL, label, &w, NULL); return (strlen(key) > 1 ? 52 : 22) + 8 + w; }   /* larghezza di un hint senza lo spazio finale: per centrare un gruppo */
+static void fit_text(char *dst, size_t n, const char *src, int maxw) {   /* accorcia con ... il testo che non entra */
+    snprintf(dst, n, "%s", src); int w = 0; TTF_SizeUTF8(F_SMALL, dst, &w, NULL); if (w <= maxw) return;
+    char t[200]; size_t k = strlen(src); if (k > sizeof t - 4) k = sizeof t - 4;
+    while (k > 0) {
+        k--; while (k > 0 && ((unsigned char)src[k] & 0xC0) == 0x80) k--;
+        snprintf(t, sizeof t, "%.*s...", (int)k, src); TTF_SizeUTF8(F_SMALL, t, &w, NULL);
+        if (w <= maxw) break;
+    }
+    snprintf(dst, n, "%s", t);
+}
 /* menu a schede (sinistra/destra o L1/R1): Toolbox, Test, Hardware */
 static const char *TAB_NAME[3] = {"Toolbox", "Test", "Hardware"};
 static const char *TAB_ROWS[3][6] = {{"LED", "Bluetooth", "Battery", "Autostart", "Services", "About"}, {"Audio test", "Screen test", "Buttons test"}, {"Change panel", "Change board", ""}};
@@ -752,10 +763,10 @@ static void draw_about(void) {
     snprintf(l, sizeof l, "Icon: %s", ICON_LABEL[iconstyle]);
     if (aprog > 0 && page == P_ABOUT) { rrect(px + 10, fy - 8, pw - 20, 16, 8, C_BADGE, 255); rrect(px + 10, fy - 8, 16 + (pw - 36) * aprog / 100, 16, 8, C_PILL, 255); }   /* X tenuto: barra (parte a 450 ms, como Services) */
     else if (rp_msg[0] && rp_kind == 2) {   /* durante y despues: solo el texto, sin glifos */
-        char m1[160], m2[160] = ""; const char *nl = strchr(rp_msg, '\n'); snprintf(m1, sizeof m1, "%.*s", nl ? (int)(nl - rp_msg) : (int)strlen(rp_msg), rp_msg); if (nl) snprintf(m2, sizeof m2, "%s", nl + 1);
+        char m1[160], m2[160] = "", t[160]; const char *nl = strchr(rp_msg, '\n'); snprintf(t, sizeof t, "%.*s", nl ? (int)(nl - rp_msg) : (int)strlen(rp_msg), rp_msg); fit_text(m1, sizeof m1, t, pw - 20); if (nl) fit_text(m2, sizeof m2, nl + 1, pw - 20);
         text(F_SMALL, m1, px + 10, fy - (m2[0] ? 11 : 0), C_SUB, 0); if (m2[0]) text(F_SMALL, m2, px + 10, fy + 11, C_SUB, 0);
-    } else if (rp_msg[0] && rp_kind == 1) { fx = px + 150; hint(&fx, fy, "X", "Hold to generate");
-    } else { fx = px + 50; hint(&fx, fy, "A", l); hint(&fx, fy, "B", "Back"); hint(&fx, fy, "X", "Device report"); }
+    } else if (rp_msg[0] && rp_kind == 1) { fx = px + pw / 2 - hint_w("X", "Hold to generate") / 2; hint(&fx, fy, "X", "Hold to generate");
+    } else { fx = px + pw / 2 - (hint_w("A", l) + 22 + hint_w("B", "Back") + 22 + hint_w("X", "Device report")) / 2; hint(&fx, fy, "A", l); hint(&fx, fy, "B", "Back"); hint(&fx, fy, "X", "Device report"); }
 }
 
 static void draw(int sel);
@@ -1779,7 +1790,7 @@ int main(int argc, char **argv) {
     if (pg && !strcmp(pg, "buttons")) page = P_BUTTONS;
     if (pg && !strcmp(pg, "screen")) page = P_SCREEN;
     if (getenv("TOOLBOX_SAVELIGHT")) { ledcombo = atoi(getenv("TOOLBOX_SAVELIGHT")); light_save(); page = P_LEDCOLOR; ledval = 1; }   /* prova senza console */
-    if (pg && !strcmp(pg, "about")) { page = P_ABOUT; if (getenv("TOOLBOX_REPORT")) { const char *r = getenv("TOOLBOX_REPORT"); rp_kind = 2; if (!strcmp(r, "saved")) snprintf(rp_msg, sizeof rp_msg, "Saved:\nreport/Device report 2026-12-21 14.30.txt"); else if (!strcmp(r, "making")) { snprintf(rp_msg, sizeof rp_msg, "Making the report..."); rp_state = 1; } else if (!strcmp(r, "hint")) { snprintf(rp_msg, sizeof rp_msg, "Hold to generate"); rp_kind = 1; } else if (!strcmp(r, "bar")) { rp_msg[0] = 0; rp_kind = 0; aprog = getenv("TOOLBOX_APROG") ? atoi(getenv("TOOLBOX_APROG")) : 50; } } }
+    if (pg && !strcmp(pg, "about")) { page = P_ABOUT; if (getenv("TOOLBOX_REPORT")) { const char *r = getenv("TOOLBOX_REPORT"); rp_kind = 2; if (!strcmp(r, "saved")) snprintf(rp_msg, sizeof rp_msg, "Saved:\nreport/Device report 2026-12-21 14.30.txt"); else if (!strcmp(r, "fail")) snprintf(rp_msg, sizeof rp_msg, "The report failed.\nCannot write the report in /mnt/SDCARD/Roms/Ports/toolbox/report/ (no space left on device)"); else if (!strcmp(r, "making")) { snprintf(rp_msg, sizeof rp_msg, "Making the report..."); rp_state = 1; } else if (!strcmp(r, "hint")) { snprintf(rp_msg, sizeof rp_msg, "Hold to generate"); rp_kind = 1; } else if (!strcmp(r, "bar")) { rp_msg[0] = 0; rp_kind = 0; aprog = getenv("TOOLBOX_APROG") ? atoi(getenv("TOOLBOX_APROG")) : 50; } } }
     if (pg && !strcmp(pg, "startup")) {   /* prove: TOOLBOX_SUB=restore|boot, TOOLBOX_SELECT=riga, TOOLBOX_STMSG=1 (spiegazione), TOOLBOX_APROG; i dati: ZYPEROS_LAUNCH=file USERDATA_PATH=cartella */
         const char *sb = getenv("TOOLBOX_SUB"); stsub = !sb ? 0 : !strcmp(sb, "restore") ? 1 : !strcmp(sb, "boot") ? 2 : 0;
         page = P_STARTUP; stsel = getenv("TOOLBOX_SELECT") ? atoi(getenv("TOOLBOX_SELECT")) : 0; st_refresh();
