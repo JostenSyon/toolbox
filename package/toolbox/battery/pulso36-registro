@@ -1,0 +1,131 @@
+#!/bin/bash
+# Pulso 36 · registro de batería: cada 60 s agrega una línea a <DIR>/registro-AAAA-MM.csv.
+# Lo instala Pulso 36 (Batería → Instalar registro) en /usr/local/bin y lo corre pulso36-registro.service.
+# DIR sale de /etc/default/pulso36-registro (lo escribe Pulso 36 al instalar).
+# Con este registro Pulso 36 calcula su propio porcentaje y los tiempos (el medidor del sistema marca de más al final).
+# La columna «proceso» dice qué se estaba usando en ese minuto: el juego de RetroArch, el port, la app LÖVE o, si no,
+# el programa que más procesador gastó.
+# Desde 2026-11-24 también: temperatura y MHz del procesador, MHz de la GPU, memoria disponible; y en
+# <DIR>/eventos.log, al arrancar, si la vez anterior la consola se apagó sin apagado limpio (cuelgue o corte).
+VERSION=1   # la copia que lleva cada app (Pulso 36, Toolbox): se instala solo si es más nueva que la que ya hay; subirla con cada cambio
+DIR=/roms/ports/pulso36/conf/registro
+CONF_REG=${PULSO_REGISTRO_CONF:-/etc/default/pulso36-registro}   # en ZyperOS (sin systemd) lo da pulso36-registro-sd
+[ -r "$CONF_REG" ] && DIR=$(sed -n 's/^DIR=//p' "$CONF_REG" | tail -1)
+mkdir -p "$DIR"
+B=""
+for p in /sys/class/power_supply/*; do [ "$(cat "$p/type" 2> /dev/null)" = Battery ] && { B=$p; break; }; done
+[ -n "$B" ] || { echo "pulso36-registro: no hay batería" >&2; exit 1; }
+leer() { cat "$1" 2> /dev/null; }
+# el primer archivo que exista (ZyperOS solo trae voltage_avg y current_avg, sin _now); 0 si ninguno
+leer_uno() { local f; for f in "$@"; do [ -r "$f" ] && { cat "$f" 2> /dev/null; return; }; done; echo 0; }
+# el porcentaje del kernel sale del uevent: «capacity» puede estar reemplazado (bateria36)
+capacidad() { local x; x=$(sed -n 's/^POWER_SUPPLY_CAPACITY=//p' "$B/uevent" 2> /dev/null); echo "${x:-$(leer "$B/capacity")}"; }
+cargador() { for p in /sys/class/power_supply/*; do [ "$(leer "$p/type")" != Battery ] && [ "$(leer "$p/online")" = 1 ] && { echo 1; return; }; done; echo 0; }
+declare -A antes
+
+# pid, nombre y tiempo de procesador acumulado; el nombre va entre paréntesis y puede tener espacios
+procesos() {
+  awk '{ l = $0; i = index(l, "("); j = 0
+         for (k = length(l); k > 0; k--) if (substr(l, k, 1) == ")") { j = k; break }
+         split(substr(l, j + 2), g, " ")
+         print $1 "\t" substr(l, i + 1, j - i - 1) "\t" g[12] + g[13] }' /proc/[0-9]*/stat 2> /dev/null
+}
+
+en_uso() {
+  local pid cmd b mejor="" max=0 p c t n
+  while IFS=$'\t' read -r p c t; do
+    n=$(( t - ${antes[$p]:-$t} )); antes[$p]=$t
+    case "$c" in ps|cat|awk|bash|sh|sleep|pgrep|tr|cut|date|sed|pulso36-registr|kworker*|systemd*|ksoftirqd*|rcu_*|mmcqd*|jbd2*|irq*) continue ;; esac
+    if [ "$n" -gt "$max" ]; then max=$n; mejor=$c; fi
+  done < <(procesos)
+  # los ports corren dentro de su carpeta (.../ports/<port>)
+  for p in /proc/[0-9]*; do
+    c=$(readlink "$p/cwd" 2> /dev/null) || continue
+    case "$c" in */ports/PortMaster*) ;; */ports/?*) c=${c##*/ports/}; EN_USO="port:${c%%/*}"; return ;; esac
+  done
+  pid=$(pgrep -x 'retroarch|retroarch32' | head -1)
+  if [ -n "$pid" ]; then   # el último argumento de RetroArch es la ROM
+    cmd=$(tr '\0' '\n' < /proc/$pid/cmdline 2> /dev/null | tail -1)
+    case "$cmd" in -*|"") EN_USO="retroarch" ;; *) b=${cmd##*/}; EN_USO="retroarch:${b%.*}" ;; esac
+    return
+  fi
+  pid=$(pgrep -x love.aarch64 | head -1)
+  if [ -n "$pid" ]; then   # una app LÖVE fuera de ports: el nombre de su carpeta
+    cmd=$(tr '\0' '\n' < /proc/$pid/cmdline 2> /dev/null | tail -1)
+    EN_USO="love:$(basename "$(dirname "$cmd")")"; return
+  fi
+  EN_USO="${mejor:-emulationstatio}"
+}
+
+# Wifi, para medir cuánto gasta: «apagado» (sin interfaz o bajada), «encendido» (activa, sin conectar) o
+# «conectado:<dBm>»; y los KB que pasaron por el Wifi (bajada + subida) en ese minuto. Solo /sys y /proc:
+# nmcli puede tardar segundos.
+RED_ANTES=""
+wifi() {
+  local i n f st s b=0
+  WIFI=apagado
+  for i in /sys/class/net/*; do
+    [ -d "$i/wireless" ] || continue
+    n=${i##*/}; f=$(leer "$i/flags"); st=$(leer "$i/operstate")
+    if [ "$st" = up ]; then
+      s=$(awk -v n="$n:" '$1 == n { printf "%d", $4 }' /proc/net/wireless)
+      WIFI="conectado:${s:-?}"
+    elif [ $(( ${f:-0} & 1 )) -eq 1 ] && [ "$WIFI" = apagado ]; then WIFI=encendido
+    fi
+    b=$(( b + $(leer "$i/statistics/rx_bytes" || echo 0) + $(leer "$i/statistics/tx_bytes" || echo 0) ))
+  done
+  if [ -n "$RED_ANTES" ] && [ "$b" -ge "$RED_ANTES" ]; then RED_KB=$(( (b - RED_ANTES) / 1024 )); else RED_KB=""; fi
+  RED_ANTES=$b
+}
+
+# temperatura (la zona del procesador, si no la primera), MHz del procesador (el más alto de los núcleos) y de la GPU
+TZ=""
+for z in /sys/class/thermal/thermal_zone*; do
+  case "$(leer "$z/type")" in *soc*|*cpu*) TZ=$z/temp; break ;; esac
+  [ -z "$TZ" ] && [ -r "$z/temp" ] && TZ=$z/temp
+done
+GPUF=$(ls -d /sys/class/devfreq/*gpu* 2> /dev/null | head -1)
+sensores() {
+  local t f m=0
+  t=$(leer "$TZ"); TEMP=${t:+$(( t / 1000 ))}
+  for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq; do
+    t=$(leer "$f"); [ -n "$t" ] && [ "$t" -gt "$m" ] && m=$t
+  done
+  CPU_MHZ=$(( m / 1000 )); [ "$CPU_MHZ" -gt 0 ] || CPU_MHZ=""
+  t=$(leer "$GPUF/cur_freq"); GPU_MHZ=${t:+$(( t / 1000000 ))}
+  MEM=$(awk '$1 == "MemAvailable:" { printf "%d", $2 / 1024 }' /proc/meminfo)
+}
+
+# Cuelgues: mientras corre, <DIR>/sesion.txt dice «encendida»; al apagar limpio (systemd manda SIGTERM) dice «apagada».
+# Si al arrancar sigue «encendida», la consola se colgó o se cortó la corriente: se anota con la última fila del
+# registro (bajo 3,40 V se toma como corte por batería).
+SESION="$DIR/sesion.txt"; EVENTOS="$DIR/eventos.log"
+if [ "$(head -1 "$SESION" 2> /dev/null)" = encendida ]; then
+  U=$(tail -qn 1 $(ls "$DIR"/registro-*.csv 2> /dev/null | tail -1) 2> /dev/null)
+  mv_u=$(printf "%s" "$U" | cut -d, -f4)
+  if [ -n "$mv_u" ] && [ "$mv_u" -lt 3400 ] 2> /dev/null; then tipo="corte por batería"; else tipo="apagado sin aviso (cuelgue o corte)"; fi
+  echo "$(date '+%F %T') arranque tras $tipo; última fila: ${U:-ninguna}" >> "$EVENTOS"
+fi
+echo encendida > "$SESION"
+trap 'echo apagada > "$SESION"; exit 0' TERM INT
+
+en_uso; wifi   # primera vuelta: solo la foto de referencia
+CABECERA="fecha,estado,porcentaje,voltaje_mV,corriente_mA,cargador,brillo,carga_cpu,zram_MB,proceso,wifi,red_KB,temp_C,cpu_MHz,gpu_MHz,mem_disp_MB,pct_sistema"
+while true; do
+  sleep 60 & wait $!   # con «wait» la señal de apagado se atiende enseguida
+  F="$DIR/registro-$(date +%Y-%m).csv"
+  if [ -s "$F" ]; then   # archivo de antes de las columnas nuevas (van siempre al final): se completa la cabecera
+    [ "$(head -1 "$F")" = "$CABECERA" ] || sed -i "1s/.*/$CABECERA/" "$F"
+  else echo "$CABECERA" > "$F"; fi
+  v=$(( $(leer_uno $B/voltage_now $B/voltage_avg) / 1000 ))
+  c=$(( $(leer_uno $B/current_now $B/current_avg) / 1000 ))
+  brillo=$(cat /sys/class/backlight/*/brightness 2> /dev/null | head -1)
+  cpu=$(cut -d' ' -f1 /proc/loadavg)
+  zr=$(awk '$1=="/dev/zram0"{printf "%d", $4/1024}' /proc/swaps)
+  en_uso; p=$(printf "%s" "$EN_USO" | tr ',\n' '; ' | cut -c1-60)
+  wifi; sensores
+  car=$(cargador); est=$(leer $B/status)
+  # ZyperOS (kernel 7): el driver deja «Not charging» aunque cargue; con cargador y corriente positiva (entra) > 100 mA, carga
+  [ "$est" = "Not charging" ] && [ "$car" = 1 ] && [ "$c" -gt 100 ] && est=Charging
+  echo "$(date '+%F %T'),$est,$(capacidad),$v,$c,$car,${brillo:-},$cpu,${zr:-0},${p:-},$WIFI,$RED_KB,$TEMP,$CPU_MHZ,$GPU_MHZ,$MEM,$(leer "$B/capacity")" >> "$F"
+done

@@ -1,0 +1,50 @@
+#!/bin/sh
+# Pulso 36 · registro de batería en sistemas SIN systemd (ZyperOS: raíz de solo lectura, init de BusyBox).
+# Todo vive en la SD: UD=$USERDATA_PATH/pulso36 (la carpeta de la consola, p. ej. /mnt/SDCARD/.userdata/r36s/pulso36)
+#   pulso36-registro   copia del registrador (la misma que usa systemd en dArkOS)
+#   registro.conf      DIR=<carpeta de los CSV>
+#   registro.on        existe = encendido (se arranca solo)
+#   registro.pid       pid del registrador (en /tmp, se pierde al apagar)
+# Uso: pulso36-registro-sd start | stop | status | boot | uninstall
+#   boot = arrancar si registro.on existe (lo llama boot.d/pulso36.sh al arrancar la consola, y Pulso 36 al abrirse)
+#   uninstall = parar el registro y quitar script, registro.conf, registro.on y boot.d/pulso36.sh; los CSV nunca se borran
+# Servicio compartido: lo instalan Pulso 36 y la Toolbox con la misma copia (VERSION, solo se actualiza a una más nueva), en la consola corre UNO.
+# Quien lo apaga lo apaga del todo. ZyperOS no tiene gancho de desinstalación (Delete Game borra solo el script y la carpeta del port):
+# al arrancar (boot, solo ahí, con [ -d ]), si ya no existe ninguna de las dos apps, se hace la misma limpieza.
+VERSION=2
+if [ -z "$USERDATA_PATH" ]; then   # cada consola tiene su carpeta (device.sh la exporta); sin variable, la que tenga boot.env
+  USERDATA_PATH=/mnt/SDCARD/.userdata/r36s
+  for d in /mnt/SDCARD/.userdata/*/; do [ -f "${d}boot.env" ] && { USERDATA_PATH=${d%/}; break; }; done
+fi
+UD=${PULSO_UD:-$USERDATA_PATH/pulso36}
+PID=/tmp/pulso36-registro.pid
+PORTS=${PULSO_PORTS:-/mnt/SDCARD/Roms/Ports}
+HOOK=$USERDATA_PATH/boot-hook.sh
+# ¿sigue existiendo la app? (carpeta del port y su script)
+hay_apps() { { [ -d "$PORTS/toolbox" ] && [ -f "$PORTS/Toolbox.sh" ]; } || { [ -d "$PORTS/pulso36" ] && [ -f "$PORTS/Pulso 36.sh" ]; }; }
+parar() { for p in $(pids); do kill "$p" 2> /dev/null; done; rm -f "$PID"; }
+# se para y se quitan el script, la config, el flag y el arranque; los CSV se quedan
+limpiar() {
+  parar
+  [ -f "$HOOK" ] && USERDATA_PATH="$USERDATA_PATH" sh "$HOOK" remove pulso36 > /dev/null 2>&1
+  rm -f "$UD/registro.conf" "$UD/registro.on" "$UD/registro.users"/* 2> /dev/null; rmdir "$UD/registro.users" 2> /dev/null   # registro.users: restos de una prueba anterior
+  rm -f "$UD/pulso36-registro" "$UD/pulso36-registro-sd"
+}
+# los registradores que corren (se busca por la línea de comando, no solo por el pid guardado: así nunca quedan dos)
+pids() { for d in /proc/[0-9]*; do { tr '\0' ' ' < "$d/cmdline"; } 2> /dev/null | grep -q '^/bin/bash [^ ]*/pulso36-registro $' && echo "${d#/proc/}"; done; }
+corre() { [ -n "$(pids)" ]; }
+case "$1" in
+  start)
+    corre && exit 0
+    [ -x "$UD/pulso36-registro" ] || exit 3
+    PULSO_REGISTRO_CONF="$UD/registro.conf" setsid "$UD/pulso36-registro" > /dev/null 2>&1 < /dev/null &
+    echo $! > "$PID"
+    sleep 1; corre ;;
+  boot) # solo aquí se revisa si las apps siguen; el ciclo de 60 s no cambia
+    hay_apps || { limpiar; exit 0; }
+    [ -e "$UD/registro.on" ] && exec sh "$0" start; exit 0 ;;
+  uninstall) limpiar; echo removed; exit 0 ;;
+  stop) parar; exit 0 ;;
+  status) corre ;;
+  *) exit 2 ;;
+esac
