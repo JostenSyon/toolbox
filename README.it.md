@@ -22,7 +22,20 @@ La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scur
 | **Screen test** | Tinte unite, sfumatura, barre colorate, griglia e scacchiera a un pixel. |
 | **Buttons test** | Croce, A/B/X/Y, spalle, FN, Select/Start e i due stick con i loro valori. Tieni premuto B per uscire. |
 | **Change panel / board** | Elenca gli schermi e le board che `r36s-boot.txt` puo' usare (R36S V21 e V30/V22, R36XX, motore, RGB20S, R46H e i cloni). Le scelte che non corrispondono alla tua console sono in grigio. |
+| **Bluetooth** | Installa un driver Bluetooth per il chip USB (Realtek RTL8723BU), collega una cuffia e ne imposta la qualita' del suono (SBC, AAC, LDAC se la cuffia lo supporta). I tasti volume comandano la cuffia, anche dentro i port. |
+| **Battery** | Carica, stato, tensione, corrente e potenza, un grafico della tensione dell'ultima ora e un interruttore che registra la batteria ogni minuto anche a Toolbox chiusa (lo stesso registro di Pulso 36; il CSV non viene mai cancellato). |
+| **Autostart** | Cosa parte con la console: gli script di avvio, l'avvio del Bluetooth, `launch.sh`. Puo' ripararli e rimettere l'ultima copia che funzionava (sempre con una copia di sicurezza prima). |
+| **Services** | Cosa sta girando ora, con un pallino verde o rosso: Bluetooth audio, Battery log e i servizi nativi di ZyperOS (Wi-Fi, watchdog, cambio cuffie, memoria compressa). Tieni premuto A per riavviare i nostri. |
 | **About** | Autore, versione e stile dell'icona nello scaffale (cartone, grigia o accent). |
+
+<p align="center">
+  <img src="docs/img/battery.png" width="48%" alt="Battery">
+  <img src="docs/img/battery-graph.png" width="48%" alt="Battery graph">
+  <img src="docs/img/services.png" width="48%" alt="Services">
+  <img src="docs/img/autostart.png" width="48%" alt="Autostart">
+  <img src="docs/img/bluetooth.png" width="48%" alt="Bluetooth">
+  <img src="docs/img/battery-log.png" width="48%" alt="Turning the battery log on">
+</p>
 
 <p align="center">
   <img src="docs/img/menu.png" width="48%" alt="Menu">
@@ -31,7 +44,7 @@ La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scur
   <img src="docs/img/board.png" width="48%" alt="Change board">
 </p>
 
-Altre: [menu scuro](docs/img/menu-dark.png), [screen test](docs/img/screen.png), [audio test](docs/img/audio.png), [about](docs/img/about.png).
+Altre: [menu Test](docs/img/menu-test.png), [menu Hardware](docs/img/menu-hardware.png), [menu scuro](docs/img/menu-dark.png), [screen test](docs/img/screen.png), [audio test](docs/img/audio.png), [about](docs/img/about.png).
 
 ## Cambiare board o schermo
 
@@ -47,7 +60,7 @@ Toolbox modifica solo le righe `zy_*` di `r36s-boot.txt` nella partizione di boo
 
 **Dallo R36S Store** (consigliato): apri lo store sulla console e installa *Toolbox*.
 
-**A mano:** scarica `toolbox-1.1.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.1.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
+**A mano:** scarica `toolbox-1.2.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.2.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
 
 Solo ZyperOS: altrove il launcher dice solo "Toolbox needs ZyperOS". Fatto e provato su una R36S; sugli altri dispositivi ZyperOS dovrebbe funzionare ma non e' stato provato.
 
@@ -85,7 +98,7 @@ Il driver Bluetooth include BlueZ, bluealsa (con fdk-aac e LDAC) e un `portkeys`
 
 ## Link
 
-- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.1.0>
+- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.2.0>
 - R36S Store: <https://github.com/JostenSyon/r36s-store>
 
 ## Licenza

@@ -1404,8 +1404,8 @@ static void bat_build(void) {   /* Charge, Status, Voltage, Current, Power, Temp
 }
 static void bat_fake(const char *m) {   /* dati simulati per le immagini di prova */
     memset(&bw, 0, sizeof bw); batfake = 1; bw.known = 1; bw.temp = 312; bw.log = 1; bw.charge = 46; bw.mv = 3498; bw.ma = -626; snprintf(bw.status, sizeof bw.status, "Discharging");
-    int chg = !strcmp(m, "charging"), nolog = !strcmp(m, "nolog"), off = !strcmp(m, "off");
-    if (chg) { bw.charge = 72; bw.mv = 4012; bw.ma = 812; bw.temp = 346; snprintf(bw.status, sizeof bw.status, "Charging"); bw.charger = 1; }
+    int chg = !strncmp(m, "charging", 8), nolog = !!strstr(m, "nolog"), off = !strcmp(m, "off");
+    if (chg) { bw.charge = 69; bw.mv = 3966; bw.ma = 1023; bw.temp = 346; snprintf(bw.status, sizeof bw.status, "Charging"); bw.charger = 1; }
     if (!strcmp(m, "notemp")) bw.temp = -1000; if (nolog) bw.log = 0; if (off) bw.log = 2;
     bg_n = 0; if (!nolog) for (int i = 0; i < 60; i++) { bg_age[bg_n] = (59 - i) * 60; bg_mv[bg_n] = chg ? 3700 + i * 5 + (i * 7 % 5) * 4 : 3720 - i * 4 - (i * 11 % 7) * 3; bg_pct[bg_n++] = chg ? 40 + i * 32 / 59 : 62 - i * 16 / 59; }
     bw.pts = bg_n;
