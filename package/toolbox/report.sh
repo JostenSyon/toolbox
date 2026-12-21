@@ -4,7 +4,7 @@
 #   report.sh print   -> same text on stdout (tests)
 # POSIX sh + busybox: every command may be missing, slow ones get a short timeout.
 # PRIVACY: the whole text goes through san() before it is written. No Wi-Fi names, passwords, MAC (only the vendor part stays),
-# IP addresses, serial numbers, host or user names. The sources are never copied whole: only the lines listed below.
+# IP addresses, serial numbers, user names (the device name, i.e. the hostname, is kept on purpose). The sources are never copied whole: only the lines listed below.
 # Tests: R_SYS, R_PROC, R_ETC (fake /sys, /proc, /etc), R_SD (SD card), R_PORTS (Roms/Ports), TOOLBOX_BOOT (folder with r36s-boot.txt), USERDATA_PATH, PATH with fake commands.
 APP=$(cd "$(dirname "$0")" && pwd)
 SYS=${R_SYS:-/sys}; PRC=${R_PROC:-/proc}; ETC=${R_ETC:-/etc}; SD=${R_SD:-/mnt/SDCARD}; PORTS=${R_PORTS:-/mnt/SDCARD/Roms/Ports}
@@ -22,11 +22,7 @@ sec() { printf '\n== %s ==\n' "$1"; }
 kv() { printf '%s: %s\n' "$1" "$2"; }
 
 # ---- privacy filter: every line of the report passes here ----
-HOSTN=$(cat "$PRC/sys/kernel/hostname" 2> /dev/null; hostname 2> /dev/null)
 san() {
-  hn=$(printf '%s\n' "$HOSTN" | sed -n '1p' | sed 's/[^A-Za-z0-9_.-]//g')
-  # the default host names of these consoles are not personal (and are part of useful names: r36s-boot.txt, .userdata/r36s/): left alone
-  printf '%s\n' "$hn" | grep -q -i -E '^(r3[0-9][a-z0-9]*|r35[a-z0-9]*|rg[0-9][a-z0-9]*|zyperos|rk[0-9]+|odroid[a-z0-9-]*|localhost|linux|buildroot|retro[a-z0-9-]*|anbernic[a-z0-9-]*)$' && hn=
   sed -e 's/^sys_wpa_supplicant=\([01]\)$/sys_WPASVC=\1/' \
       -e 's#input: .* as /devices/virtual/#input: Bluetooth device as /devices/virtual/#' \
       -e 's#\(BLUETOOTH HID [^[]*\)\[[^]]*\]#\1[device]#' |
@@ -38,8 +34,7 @@ san() {
       -e 's/::[0-9A-Fa-f]\{1,4\}\(:[0-9A-Fa-f]\{1,4\}\)*/ipv6/g' \
       -e 's/\([0-9A-Fa-f]\{2\}\)[:-]\([0-9A-Fa-f]\{2\}\)[:-]\([0-9A-Fa-f]\{2\}\)[:-][0-9A-Fa-f]\{2\}[:-][0-9A-Fa-f]\{2\}[:-][0-9A-Fa-f]\{2\}/\1:\2:\3:xx:xx:xx/g' \
       -e 's/[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}/x.x.x.x/g' \
-      -e 's#/home/[^/ ]*#/home/user#g' -e 's#/Users/[^/ ]*#/Users/user#g' |
-  if [ -n "$hn" ] && [ ${#hn} -ge 2 ]; then sed -e "s/$(printf '%s' "$hn" | sed 's/[.[\*^$]/\\&/g')/host/g"; else cat; fi
+      -e 's#/home/[^/ ]*#/home/user#g' -e 's#/Users/[^/ ]*#/Users/user#g'
 }
 
 body() {
@@ -63,6 +58,9 @@ body() {
   sver=$(sed -n '1p' "$PORTS/r36s-store/store-version.txt" 2> /dev/null | tr -cd '0-9A-Za-z._-'); [ -n "$sver" ] && kv "Store version" "$sver"
 
   sec "Device"
+  # the device name is the OS name given when flashing, it is not personal: written as it is
+  hnm=$(sed -n '1p' "$PRC/sys/kernel/hostname" 2> /dev/null | tr -cd 'A-Za-z0-9_.-'); [ -n "$hnm" ] || hnm=$(hostname 2> /dev/null | tr -cd 'A-Za-z0-9_.-')
+  kv "Device name (hostname)" "${hnm:-unknown}"
   kv "Model" "$(rd "$PRC/device-tree/model")"
   kv "Compatible" "$(rd "$PRC/device-tree/compatible")"
 
