@@ -10,6 +10,26 @@ LOG=/tmp/toolbox-bt.log
 PROG=${BT_PROG:-/tmp/toolbox-driver.progress}   # il progresso di install/uninstall, per la Toolbox
 MODS="ecc ecdh_generic rfkill bluetooth btintel btbcm btmtk btrtl btusb"   # l'ordine conta
 
+# portkeys: i tasti del volume dentro una porta. Quello di ZyperOS non manda il volume alle cuffie; quello nel payload si': lo segue (/tmp/zyperos_btsink -> mixer bluealsa).
+# Si sostituisce solo il portkeys di ZyperOS 1.1.2 (PK_STOCK): con un altro (aggiornamento) si lascia stare. L'originale resta in portkeys.btorig e torna con la disinstallazione.
+PK=${BT_PK:-/mnt/SDCARD/ZyperOS/portkeys}
+PK_STOCK=1e37ebdf1376eb741b84458842baefb6
+sum_of() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+pk_apply() {
+  [ -f "$DEST/portkeys" ] && [ -f "$PK" ] || return 0
+  cur=$(sum_of "$PK"); [ "$cur" = "$(sum_of "$DEST/portkeys")" ] && return 0   # gia' il nostro
+  [ "$cur" = "$PK_STOCK" ] || return 0
+  [ -f "$PK.btorig" ] || cp -p "$PK" "$PK.btorig" || return 1
+  cp "$DEST/portkeys" "$PK.new" && chmod 755 "$PK.new" && mv "$PK.new" "$PK"   # rename: un portkeys in uso non si tocca
+}
+pk_revert() {
+  [ -f "$PK.btorig" ] || return 0
+  if [ -f "$DEST/portkeys" ] && [ "$(sum_of "$PK")" = "$(sum_of "$DEST/portkeys")" ]; then   # solo se c'e' ancora il nostro: uno piu' nuovo (aggiornamento) non si ripristina sopra
+    cp -p "$PK.btorig" "$PK.new" && mv "$PK.new" "$PK" || return 1
+  fi
+  rm -f "$PK.btorig"
+}
+
 is_loaded() { grep -q "^$1 " /proc/modules; }
 running()   { [ -n "$(pidof bluetoothd 2>/dev/null)" ] && [ -d /sys/class/bluetooth/hci0 ]; }
 installed() { [ -x "$DEST/bin/bluetoothd" ] && [ -d "$DEST/mod" ]; }
@@ -180,6 +200,7 @@ disconnect)
   m=$(curdev); [ -n "$m" ] && btctl disconnect "$m" > /dev/null 2>&1
   ;;
 varlib) installed && varlib ;;
+pkapply) installed && pk_apply ;;
 prepare) installed && prepare ;;
 status)
   present && echo "module=present" || echo "module=absent"
@@ -231,6 +252,7 @@ install)
   step 8 "Enabling the Bluetooth menus"
   : >> /mnt/SDCARD/.userdata/r36s/.asoundrc   # il file deve esserci gia' quando parte il launcher: ALSA non nota i file creati dopo
   { [ ! -e /mnt/SDCARD/ZyperOS/bt-alsa.sh ] || grep -q "Toolbox (R36S)" /mnt/SDCARD/ZyperOS/bt-alsa.sh; } && { cp "$HERE/bt-alsa.sh" /mnt/SDCARD/ZyperOS/bt-alsa.sh || fail 1; }   # l'audio verso le cuffie (e' di ZyperOS: se c'e' gia', resta il suo)
+  pk_apply || fail 1   # il volume dei tasti nelle porte arriva alle cuffie (backup in portkeys.btorig)
   printf 'step=%s\ntotal=%s\nname=%s\nstate=done\n' "$TOT" "$TOT" "Done" > "$PROG.tmp" && mv "$PROG.tmp" "$PROG"
   ;;
 uninstall)
@@ -244,6 +266,7 @@ uninstall)
   [ -f "$DEST/state.img" ] && { cp "$DEST/state.img" "$KEEP.tmp" && mv "$KEEP.tmp" "$KEEP" || fail 1; }   # i dispositivi abbinati si tengono: una nuova installazione li ritrova
   step 3 "Restoring the launcher"
   python3 "$HERE/patch_launcher.py" revert > /dev/null 2>&1 || python3 "$HERE/patch_launcher.py" status 2>/dev/null | grep -q "state=stock" || fail 8
+  pk_revert || fail 1   # il portkeys di ZyperOS torna com'era
   step 4 "Removing the startup hook"
   python3 "$HERE/patch_launcher.py" hook-revert > /dev/null 2>&1; grep -q "bluetooth/boot.sh" /mnt/SDCARD/ZyperOS/launch.sh 2>/dev/null && fail 8
   step 5 "Removing the driver files"

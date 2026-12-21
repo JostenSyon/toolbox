@@ -1,6 +1,6 @@
 #!/bin/sh
 # Toolbox Bluetooth: chiamato da launch.sh a ogni avvio, prima del launcher (con timeout).
-# Controlla il kernel, rimette la patch al launcher se un aggiornamento l'ha tolta, prepara /tmp/bt e,
+# Controlla il kernel, rimette la patch al launcher (e il portkeys del volume) se un aggiornamento l'ha tolta, prepara /tmp/bt e,
 # se in ZyperOS il Bluetooth era acceso, lo avvia in secondo piano.
 D=/mnt/SDCARD/.userdata/r36s/bluetooth
 LOG=/tmp/toolbox-bt-boot.log
@@ -14,6 +14,7 @@ if ! sh "$D/bt.sh" kernelok; then   # solo un kernel provato, o uno compatibile 
 fi
 # la patch del menu Bluetooth del launcher: se manca (aggiornamento), si rimette prima che parta
 python3 "$D/patch_launcher.py" status 2>/dev/null | grep -q "state=patched" || python3 "$D/patch_launcher.py" apply >> "$LOG" 2>&1
+sh "$D/bt.sh" pkapply >> "$LOG" 2>&1     # il portkeys che segue il volume nelle porte, se un ripristino della scheda ha rimesso quello di ZyperOS
 sh "$D/bt.sh" prepare >> "$LOG" 2>&1
 sh "$D/bt.sh" varlib >> "$LOG" 2>&1      # unico mount dei legami (immagine ext4 su /var/lib/bluetooth), qui nel namespace di launch.sh
 . "$D/bt-alsa.sh" && USERDATA_PATH=$USERDATA_PATH bt_write_asoundrc   # ALSA deve conoscere le cuffie gia' abbinate
