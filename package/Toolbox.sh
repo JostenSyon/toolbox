@@ -20,5 +20,8 @@ if command -v python3 > /dev/null 2>&1; then
   case "$V" in grey|accent|kraft) ;; *) V=kraft ;; esac
   mkdir -p "$HERE/images" && python3 "$D/make_toolbox_icon.py" "$HERE/images/Toolbox-image.png" "$V" auto > /dev/null 2>&1 || true
 fi
+# il hook de arranque comun (lo instala Pulso 36): si una actualizacion de ZyperOS lo quito de launch.sh, se vuelve a poner; sin Pulso no hace nada
+UDX=${USERDATA_PATH:-/mnt/SDCARD/.userdata/r36s}
+[ -f "$UDX/boot-hook.sh" ] && USERDATA_PATH="$UDX" sh "$UDX/boot-hook.sh" ensure > /dev/null 2>&1
 SDL_VIDEODRIVER=kmsdrm "$D/toolbox-ui" "$D" < /dev/null > "$D/ui.log" 2>&1
 exit 0

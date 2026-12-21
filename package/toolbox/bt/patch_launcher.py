@@ -85,9 +85,20 @@ def hook(cmd, path):
         tmp = path + ".btnew"; open(tmp, "w").write("".join(lines)); os.chmod(tmp, os.stat(path).st_mode); os.replace(tmp, path)
         print("hook added"); return 0
     if cmd == "hook-revert":
-        out = [l for l in lines if HOOK_MARK not in l]
-        tmp = path + ".btnew"; open(tmp, "w").write("".join(out)); os.chmod(tmp, os.stat(path).st_mode); os.replace(tmp, path)
-        if os.path.exists(path + ".btorig"): os.remove(path + ".btorig")
+        # chirurgico: se launch.sh no lo vuelve a tocar nadie mas; se quitan SOLO las righe esattamente nostre (HOOK, HOOK2)
+        # e nient'altro; il resto del file resta byte per byte. Mai si rimette launch.sh dal backup.
+        marked = [l for l in lines if HOOK_MARK in l]
+        if any(l not in (HOOK, HOOK2) for l in marked): print("launch.sh: a line with bluetooth/boot.sh is not exactly ours: nothing changed", file=sys.stderr); return 2
+        if not marked: print("hook not there"); return 0
+        out = [l for l in lines if l not in (HOOK, HOOK2)]
+        import difflib, subprocess
+        ops = [o for o in difflib.SequenceMatcher(None, lines, out, autojunk=False).get_opcodes() if o[0] != "equal"]
+        if any(o[0] != "delete" for o in ops) or sum(o[2] - o[1] for o in ops) != len(marked): print("the change is not only our lines: nothing changed", file=sys.stderr); return 2
+        tmp = path + ".btnew"; open(tmp, "w").write("".join(out))
+        if subprocess.call(["sh", "-n", tmp]) != 0: os.remove(tmp); print("the new file does not pass sh -n: nothing changed", file=sys.stderr); return 2
+        os.chmod(tmp, os.stat(path).st_mode); os.replace(tmp, path)
+        # el backup solo servia de comparacion: se borra si nadie mas usa el hook (la linea comun «# zyperos boot.d»)
+        if os.path.exists(path + ".btorig") and "# zyperos boot.d" not in "".join(out): os.remove(path + ".btorig")
         print("hook removed"); return 0
 
 def main():
