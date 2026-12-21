@@ -139,8 +139,13 @@ static void hint(int *x, int y, const char *key, const char *label) { /* cerchie
     *x += kw + 8 + w + 22;
 }
 
-static const char *ROWS[][2] = {{"LED", ""}, {"Audio test", ""}, {"Screen test", ""}, {"Buttons test", ""}, {"Change panel", ""}, {"Change board", ""}, {"Bluetooth", ""}, {"About", ""}};
-#define NROWS 8
+/* menu a schede (sinistra/destra o L1/R1): Toolbox, Test, Hardware */
+static const char *TAB_NAME[3] = {"Toolbox", "Test", "Hardware"};
+static const char *TAB_ROWS[3][3] = {{"LED", "Bluetooth", "About"}, {"Audio test", "Screen test", "Buttons test"}, {"Change panel", "Change board", ""}};
+static const int TAB_N[3] = {3, 3, 2};
+static int tab = 0, tsel[3] = {0, 0, 0}, tab_dir = 0; static Uint32 tab_t0 = 0;   /* cambio scheda: nome 96 u, righe 64 u, 160 ms curva out */
+static int list_xoff = 0;
+static const char **list_tabs = NULL; static int list_tab_n = 0, list_tab_on = 0;   /* se list_tabs c'e', l'intestazione e' la barra delle schede */
 enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CONFIRM, P_ABOUT, P_AUDIO, P_BT, P_KCONF, P_KDL };
 static int page = P_MENU, pattern = 0;
 #define NPATTERNS 9
@@ -881,7 +886,37 @@ static int list_panel(const char *title, int n, const char **lab, const char **v
     for (int k = 3; k >= 1; k--) rrect(px - k, py + 2 + k, pw + 2 * k, ph, rad + k, (Col){0, 0, 0}, dark ? 20 : 7);
     rrect(px, py, pw, ph, rad, C_EDGE, 255);
     rrect(px + fr, py + fr, pw - 2 * fr, ph - 2 * fr, rad - fr, C_PANEL, 255);
-    text(F_LABEL, title, px + pw / 2, py + (head_h - pad / 2) / 2 + 4, C_SOFT, 1);
+    if (list_tabs) {   /* la scheda aperta e' sempre al centro; le altre scorrono ai lati (a giro) e sfumano verso i bordi */
+        int hy = py + (head_h - pad / 2) / 2 + 4, gap = U(40), br = U(15), cxm = px + pw / 2;
+        int lo = px + pad + 2 * br + U(10), hi = px + pw - pad - 2 * br - U(10);
+        int slide = 0; list_xoff = 0;
+        if (tab_dir) { float t = (SDL_GetTicks() - tab_t0) / 160.0f; if (t >= 1) tab_dir = 0; else { float k = 1 - ease_out(t); slide = (int)(tab_dir * U(96) * k); list_xoff = (int)(tab_dir * U(64) * k); list_moving = 1; } }
+        SDL_Rect tclip = {lo, py, hi - lo, head_h}; SDL_RenderSetClipRect(R, &tclip);
+        for (int o = -3; o <= 3; o++) {
+            int i = ((list_tab_on + o) % list_tab_n + list_tab_n) % list_tab_n, w, w0, wo = 0;
+            TTF_SizeUTF8(F_LABEL, list_tabs[list_tab_on], &w0, NULL);
+            int x;   /* bordo sinistro del testo */
+            if (o == 0) { TTF_SizeUTF8(F_LABEL, list_tabs[i], &w, NULL); x = cxm - w / 2; }
+            else {
+                int acc = w0 / 2 + gap;
+                for (int q = 1; q < (o < 0 ? -o : o); q++) { int ii = ((list_tab_on + (o < 0 ? -q : q)) % list_tab_n + list_tab_n) % list_tab_n; TTF_SizeUTF8(F_MENU, list_tabs[ii], &wo, NULL); acc += wo + gap; }
+                TTF_SizeUTF8(F_MENU, list_tabs[i], &w, NULL);
+                x = o > 0 ? cxm + acc : cxm - acc - w;
+            }
+            x += slide;
+            Col c = o == 0 ? C_TEXT : C_SUB;
+            text(o == 0 ? F_LABEL : F_MENU, list_tabs[i], x, hy, c, 0);
+            if (o == 0) rrect(x - 6, py + head_h - 8, w + 12, 4, 2, C_PILL, 255);
+        }
+        SDL_SetRenderDrawBlendMode(R, SDL_BLENDMODE_BLEND);   /* sfumatura ai bordi: i nomi spariscono su 64 u verso i tasti L1/R1 */
+        { int fw = U(64), hh = head_h - U(12);
+          for (int k = 0; k < fw; k++) { int a = 255 - 255 * k / fw;
+              SDL_SetRenderDrawColor(R, C_PANEL.r, C_PANEL.g, C_PANEL.b, a); SDL_Rect l1 = {lo + k, py + fr, 1, hh}, r1 = {hi - 1 - k, py + fr, 1, hh};
+              SDL_RenderFillRect(R, &l1); SDL_RenderFillRect(R, &r1); } }
+        SDL_RenderSetClipRect(R, NULL);
+        rrect(px + pad - br, hy - br, 2 * br, 2 * br, br, C_BADGE, 255); text(F_TINY, "L1", px + pad, hy, C_SOFT, 1);
+        rrect(px + pw - pad - br, hy - br, 2 * br, 2 * br, br, C_BADGE, 255); text(F_TINY, "R1", px + pw - pad, hy, C_SOFT, 1);
+    } else text(F_LABEL, title, px + pw / 2, py + (head_h - pad / 2) / 2 + 4, C_SOFT, 1);
     SDL_SetRenderDrawColor(R, C_LINE.r, C_LINE.g, C_LINE.b, 255);
     SDL_Rect ln = {px + pad, py + head_h, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &ln);
     int y0 = py + content_off, cw = pw - 2 * pad, gap = row_h;
@@ -901,7 +936,7 @@ static int list_panel(const char *title, int n, const char **lab, const char **v
         Col tc = foc ? C_PILLTEXT : dim[i] ? C_SUB : C_SOFT, vc = foc ? col_mix(C_PILL, C_PILLTEXT, 0.72f) : C_SUB;
         int lw = 0, tw = 0; TTF_SizeUTF8(F_MENU, lab[i], &lw, NULL); TTF_SizeUTF8(F_MENU, val[i], &tw, NULL);
         int maxw = cw - lw - gap, vr = px + pw - pad;
-        text(F_MENU, lab[i], px + pad, yc, tc, 0);
+        text(F_MENU, lab[i], px + pad + list_xoff, yc, tc, 0);
         if (!val[i][0]) continue;
         if (tw <= maxw) { text(F_MENU, val[i], vr, yc, vc, 2); if (i == list_dot) rrect(vr - tw - 14 - 10, yc - 5, 10, 10, 5, (Col){46, 190, 120}, 255); }
         else if (!foc) {
@@ -996,7 +1031,8 @@ static void draw_kdl(void) {
     } else if (kmode >= 3 && !strcmp(k_stage, "done")) {
         text(F_MENU, kmode == 3 ? "Bluetooth driver installed" : "Bluetooth driver removed", cx, py + 130, C_TEXT, 1);
         text(F_SMALL, "Restart to finish.", cx, py + 190, C_SUB, 1);
-        fx = px + 140; hint(&fx, fy, "A", "Hold to restart"); hint(&fx, fy, "B", "Later");
+        if (aprog > 0) { rrect(bx, fy - 8, bw, 16, 8, C_BADGE, 255); rrect(bx, fy - 8, 16 + (bw - 16) * aprog / 100, 16, 8, C_PILL, 255); }   /* come nella conferma: A tenuto 3 s, la barra riempie il piede */
+        else { fx = px + 140; hint(&fx, fy, "A", "Hold to restart"); hint(&fx, fy, "B", "Later"); }
     } else if (kmode >= 3) {
         text(F_MENU, k_msg[0] ? k_msg : "Starting", cx, py + 130, C_TEXT, 1);
         int pct = k_total > 0 ? (int)((k_done - 1) * 100 / k_total) : 0; if (pct < 0) pct = 0;   /* il passo in corso non e' ancora finito */
@@ -1042,16 +1078,20 @@ static void draw_bt(int sel) {
     int m[10], n = 0, vsel = 0;
     for (int q = 0; q < 10; q++) { int i = BT_ORD[q]; if (bt_vis(i)) { if (i == sel) vsel = n; m[n++] = i; } }
     const char *l2[10], *v2p[10]; int d2[10];
+    if (list_dot >= 0) { int dv = -1; for (int q = 0; q < n; q++) if (m[q] == 2) dv = q; list_dot = dv; }   /* il pallino segue la riga Service, non la posizione */
     for (int i = 0; i < n; i++) { l2[i] = lab[m[i]]; v2p[i] = val[m[i]]; d2[i] = dim[m[i]]; }
     bt_need_anim = list_panel("Bluetooth", n, l2, v2p, d2, vsel, &bttop, &bottom); list_dot = -1;
     list_f1 = list_f2 = NULL;
 }
 static void draw_menu(int sel) {
-    static int mtop = 0;
-    const char *lab[NROWS], *val[NROWS]; int dim[NROWS] = {0};
-    for (int i = 0; i < NROWS; i++) { lab[i] = ROWS[i][0]; val[i] = ROWS[i][1]; }
+    (void)sel; static int mtop[3] = {0, 0, 0};
+    const char *lab[3], *val[3]; int dim[3] = {0};
+    for (int i = 0; i < TAB_N[tab]; i++) { lab[i] = TAB_ROWS[tab][i]; val[i] = ""; }
     int bottom = 0; list_ha = "Open"; list_hb = "Close";
-    list_panel("Toolbox", NROWS, lab, val, dim, sel, &mtop, &bottom);
+    list_f1 = tab == 2 ? "Changes the boot files" : NULL; list_f2 = NULL;
+    list_tabs = TAB_NAME; list_tab_n = 3; list_tab_on = tab;
+    list_panel(TAB_NAME[tab], TAB_N[tab], lab, val, dim, tsel[tab], &mtop[tab], &bottom);
+    list_tabs = NULL; list_f1 = NULL; list_xoff = 0;
 }
 
 /* prova dei tasti: legge i tasti "grezzi" del pad (numero del tasto, croce, stick), cosi' funziona anche sui cloni con mappe diverse */
@@ -1333,6 +1373,7 @@ int main(int argc, char **argv) {
     if (pg && !strcmp(pg, "about")) page = P_ABOUT;
     if (pg && !strcmp(pg, "bt")) { page = P_BT; bt_refresh(); while (bt_chk != 2) SDL_Delay(5); bt_check_poll(); if (getenv("TOOLBOX_INST")) { bt_payload = 1; bt_present = 1;  bt_inst = atoi(getenv("TOOLBOX_INST")); if (bt_inst) bt_svc = 1; } if (getenv("TOOLBOX_KERN")) { bt_kern = atoi(getenv("TOOLBOX_KERN")); } if (getenv("TOOLBOX_SELECT")) btsel = atoi(getenv("TOOLBOX_SELECT")); }
     if (pg && !strcmp(pg, "audio")) page = P_AUDIO;
+    if (pg && !strcmp(pg, "menu") && getenv("TOOLBOX_TAB")) { tab = atoi(getenv("TOOLBOX_TAB")); tsel[tab] = getenv("TOOLBOX_SUBSEL") ? atoi(getenv("TOOLBOX_SUBSEL")) : 0; }
     if (getenv("TOOLBOX_KMODE")) kmode = atoi(getenv("TOOLBOX_KMODE"));
     if (getenv("TOOLBOX_KERN")) bt_kern = atoi(getenv("TOOLBOX_KERN"));
     if (pg && !strcmp(pg, "kconf")) { page = P_KCONF; if (getenv("TOOLBOX_APROG")) aprog = atoi(getenv("TOOLBOX_APROG")); }
@@ -1368,13 +1409,13 @@ int main(int argc, char **argv) {
         if (adown && SDL_GetTicks() - adown > 3000) { adown = 0; aprog = 0; if (page == P_KCONF) { drv_start(kmode); } else if (page == P_KDL) { sync(); if (system("reboot")) {} } else { apply_choice(); confirm_mode = 3; } got = 0; }
         bprog = bdown ? (int)((SDL_GetTicks() - bdown) * 100 / 1200) : 0;
         if (bprog > 100) bprog = 100;
-        if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; sel = 3; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
+        if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
         if (page == P_KDL) { drv_poll(); if (k_ver != 0) { btver += k_ver; k_ver = 0; } }
         if (page == P_BT) { bt_run_poll(); if (bt_need_anim) btver++; }
         if (list_moving) btver++;   /* la placca scivola: ridisegna finche' si muove */
         if (!got) {
             memset(&now, 0, sizeof now);
-            now.page = page; now.sel = sel; now.pattern = pattern; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
+            now.page = page; now.sel = sel; now.pattern = pattern + 1000 * tsel[tab] + 100000 * tab; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
             now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
             if (memcmp(&now, &prev, sizeof now)) { prev = now; draw(sel); }
             continue;
@@ -1426,7 +1467,7 @@ int main(int argc, char **argv) {
                     else page = P_MENU;
                 }
             } else if (page == P_DTB) {
-                if (k == SDLK_ESCAPE) { page = P_MENU; sel = 4 + dtbmode; }
+                if (k == SDLK_ESCAPE) page = P_MENU;
                 int dir = k == SDLK_DOWN ? 1 : k == SDLK_UP ? -1 : 0;   /* si scorre su tutte le righe; quelle in grigio non si potranno scegliere */
                 if (dir && dtbsel + dir >= 0 && dtbsel + dir < ndtb) dtbsel += dir;
                 if (k == SDLK_RETURN && !e.key.repeat && ndtb && bootdir[0]) {
@@ -1435,7 +1476,7 @@ int main(int argc, char **argv) {
                     else confirm_mode = dtbs[dtbsel].same ? 1 : 2;
                 }
             } else if (page == P_BT) {
-                if (k == SDLK_ESCAPE) { bt_play_stop(); page = P_MENU; sel = 6; }
+                if (k == SDLK_ESCAPE) { bt_play_stop(); page = P_MENU; sel = 3; }
                 if (k == SDLK_UP) { btsel = bt_step(-1); bt_msg[0] = 0; btver++; }
                 if (k == SDLK_DOWN) { btsel = bt_step(1); bt_msg[0] = 0; btver++; }
                 if ((k == SDLK_LEFT || k == SDLK_RIGHT) && btsel == 5 && bt_on && bt_hs) { bt_msg[0] = 0; bt_run(k == SDLK_RIGHT ? "pick next" : "pick prev", "", ""); bt_msg[0] = 0; btver++; }
@@ -1484,12 +1525,12 @@ int main(int argc, char **argv) {
                     }
                 }
             } else if (page == P_AUDIO) {
-                if (k == SDLK_ESCAPE) { audio_close(); page = P_MENU; sel = 1; }
+                if (k == SDLK_ESCAPE) { audio_close(); page = P_MENU; }
                 if (k == SDLK_UP) audiosel = (audiosel + 3) % 4;
                 if (k == SDLK_DOWN) audiosel = (audiosel + 1) % 4;
                 if (k == SDLK_RETURN && !e.key.repeat && adev) { amode = amode == audiosel + 1 ? 0 : audiosel + 1; at = 0; }
             } else if (page == P_ABOUT) {
-                if (k == SDLK_ESCAPE) { page = P_MENU; sel = 7; }
+                if (k == SDLK_ESCAPE) { page = P_MENU; sel = 4; }
                 if (k == SDLK_RETURN && !e.key.repeat) { iconstyle = (iconstyle + 1) % 3; icon_apply(); }
             } else if (page == P_KCONF) {
                 if (k == SDLK_ESCAPE) { page = P_BT; adown = 0; aprog = 0; btver++; }
@@ -1522,16 +1563,27 @@ int main(int argc, char **argv) {
                 if (k == SDLK_LEFT) pattern = (pattern + NPATTERNS - 1) % NPATTERNS;
             } else {
                 if (k == SDLK_ESCAPE) goto quit;
-                if (k == SDLK_UP) sel = (sel + NROWS - 1) % NROWS;
-                if (k == SDLK_DOWN) sel = (sel + 1) % NROWS;
-                if (k == SDLK_RETURN) { if (sel == 0) { ledmsg[0] = 0; light_load(); if (!ledcombo) { page = P_LEDASK; sel = 0; } else if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); } else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; } }
-                    if (sel == 1) { page = P_AUDIO; audiosel = 0; audio_open(); } if (sel == 2) { page = P_SCREEN; pattern = 0; screen_t0 = SDL_GetTicks(); } if (sel == 4) { dtbmode = 0; dtb_load(); page = P_DTB; } if (sel == 5) { dtbmode = 1; board_load(); page = P_DTB; } if (sel == 6) { page = P_BT; btsel = 0; bt_msg[0] = 0; bt_known = 0; bt_refresh(); } if (sel == 7) page = P_ABOUT;
-                    if (sel == 3) { page = P_BUTTONS; memset(pressed, 0, sizeof pressed); last[0] = 0; hat = 0; } }
+                int n = TAB_N[tab];
+                if (k == SDLK_UP) tsel[tab] = (tsel[tab] + n - 1) % n;
+                if (k == SDLK_DOWN) tsel[tab] = (tsel[tab] + 1) % n;
+                if (k == SDLK_LEFT || k == SDLK_PAGEUP) { tab = (tab + 2) % 3; tab_dir = -1; tab_t0 = SDL_GetTicks(); }
+                if (k == SDLK_RIGHT || k == SDLK_PAGEDOWN) { tab = (tab + 1) % 3; tab_dir = 1; tab_t0 = SDL_GetTicks(); }
+                if (k == SDLK_RETURN && !e.key.repeat) {
+                    int r = tsel[tab];
+                    if (tab == 0 && r == 0) { ledmsg[0] = 0; light_load(); if (!ledcombo) { page = P_LEDASK; sel = 0; } else if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); } else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; } }
+                    else if (tab == 0 && r == 1) { page = P_BT; btsel = 0; bt_msg[0] = 0; bt_known = 0; bt_refresh(); }
+                    else if (tab == 0) page = P_ABOUT;
+                    else if (tab == 1 && r == 0) { page = P_AUDIO; audiosel = 0; audio_open(); }
+                    else if (tab == 1 && r == 1) { page = P_SCREEN; pattern = 0; screen_t0 = SDL_GetTicks(); }
+                    else if (tab == 1) { page = P_BUTTONS; memset(pressed, 0, sizeof pressed); last[0] = 0; hat = 0; }
+                    else if (r == 0) { dtbmode = 0; dtb_load(); page = P_DTB; }
+                    else { dtbmode = 1; board_load(); page = P_DTB; }
+                }
             }
         }
         } while (SDL_PollEvent(&e));   /* tutti gli eventi in coda, poi un solo disegno, e solo se qualcosa si vede cambiato */
         memset(&now, 0, sizeof now);
-        now.page = page; now.sel = sel; now.pattern = pattern; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
+        now.page = page; now.sel = sel; now.pattern = pattern + 1000 * tsel[tab] + 100000 * tab; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
         now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
         if (memcmp(&now, &prev, sizeof now)) { prev = now; draw(sel); }
     }
