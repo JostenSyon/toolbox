@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-Test rapidi dell'hardware e un modo per cambiare la board o lo schermo della tua R36S (o clone) **senza portare la scheda SD al computer**. Per le console con [ZyperOS](https://zyperos.com).
+Test rapidi dell'hardware e un modo per cambiare la board o lo schermo della tua console **senza portare la scheda SD al computer**. Per le console con [ZyperOS](https://zyperos.com).
 
 La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scuro, il tono dello sfondo e gli angoli che hai scelto.
 
@@ -17,11 +17,11 @@ La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scur
 
 | | |
 |---|---|
-| **LED** | Trova la luce e prova rosso, blu o entrambi. Alla fine il controllo torna al sistema. Il colore della tua luce (verde o blu) si salva in `r36s-boot.txt` (`zy_light=`), cosi' *LED Lights > Color* di ZyperOS lo mostra giusto. |
+| **LED** | Trova la luce e prova rosso, blu o entrambi. Alla fine il controllo torna al sistema. Il colore della tua luce (verde o blu) si salva, cosi' *LED Lights > Color* di ZyperOS lo mostra giusto. |
 | **Audio test** | Toni morbidi a sinistra, a destra, su entrambi gli altoparlanti, e una scala di frequenze. Volume basso, senza stressare le casse. |
 | **Screen test** | Tinte unite, sfumatura, barre colorate, griglia e scacchiera a un pixel. |
 | **Buttons test** | Croce, A/B/X/Y, spalle, FN, Select/Start e i due stick con i loro valori. Tieni premuto B per uscire. |
-| **Change panel / board** | Elenca gli schermi e le board che `r36s-boot.txt` puo' usare (R36S V21 e V30/V22, R36XX, motore, RGB20S, R46H e i cloni). Le scelte che non corrispondono alla tua console sono in grigio. |
+| **Change panel / board** | Elenca gli schermi e le board che le tue impostazioni di avvio possono usare (R36S V21 e V30/V22, R36XX, motore, RGB20S, R46H e i cloni). Le scelte che non corrispondono alla tua console sono in grigio. |
 | **Bluetooth** | Installa un driver Bluetooth per il chip USB (Realtek RTL8723BU), collega una cuffia e ne imposta la qualita' del suono (SBC, AAC, LDAC se la cuffia lo supporta). I tasti volume comandano la cuffia, anche dentro i port. |
 | **Battery** | Carica, stato, tensione, corrente e potenza, un grafico della tensione dell'ultima ora e un interruttore che registra la batteria ogni minuto anche a Toolbox chiusa (lo stesso registro di Pulso 36; il CSV non viene mai cancellato). |
 | **Autostart** | Cosa parte con la console: gli script di avvio, l'avvio del Bluetooth, `launch.sh`. Puo' ripararli e rimettere l'ultima copia che funzionava (sempre con una copia di sicurezza prima). |

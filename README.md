@@ -4,7 +4,7 @@
 
 [Italiano](README.it.md)
 
-Quick hardware tests, and a way to change the board or the screen of your R36S (or clone) **without taking the SD card to a computer**. For handhelds running [ZyperOS](https://zyperos.com).
+Quick hardware tests, and a way to change the board or the screen of your console **without taking the SD card to a computer**. For handhelds running [ZyperOS](https://zyperos.com).
 
 The window looks like the rest of ZyperOS: it follows your accent, light/dark theme, background tone and corner style.
 
@@ -17,11 +17,11 @@ The window looks like the rest of ZyperOS: it follows your accent, light/dark th
 
 | | |
 |---|---|
-| **LED** | Finds the light and tests red, blue or both. Control goes back to the system when you leave. The colour of your light (green or blue) is saved in `r36s-boot.txt` (`zy_light=`), so *LED Lights > Color* in ZyperOS shows it right. |
+| **LED** | Finds the light and tests red, blue or both. Control goes back to the system when you leave. The colour of your light (green or blue) is saved, so *LED Lights > Color* in ZyperOS shows it right. |
 | **Audio test** | Soft beeps on the left, the right, both speakers, and a sweep. Low volume, easy on small speakers. |
 | **Screen test** | Solid colours, gradient, colour bars, grid and a 1-pixel checkerboard. |
 | **Buttons test** | D-pad, A/B/X/Y, shoulders, FN, Select/Start and both sticks with their values. Hold B to leave. |
-| **Change panel / board** | Lists the screens and boards that `r36s-boot.txt` can use (R36S V21 and V30/V22, R36XX, motor, RGB20S, R46H and the clones). Choices that do not match your console are greyed out. |
+| **Change panel / board** | Lists the screens and boards your boot settings can use (R36S V21 and V30/V22, R36XX, motor, RGB20S, R46H and the clones). Choices that do not match your console are greyed out. |
 | **Bluetooth** | Installs a Bluetooth driver for the USB chip (Realtek RTL8723BU), connects a headset and sets its sound quality (SBC, AAC, LDAC when the headset supports it). Volume keys control the headset, also inside ports. |
 | **Battery** | Charge, status, voltage, current and power, a one-hour voltage graph, and a switch that records the battery every minute even when the Toolbox is closed (the same log as Pulso 36; the CSV is never deleted). |
 | **Autostart** | What starts with the console: the boot scripts, the Bluetooth start, `launch.sh`. It can repair them, and put back the last copy that worked (always with a safety copy first). |
