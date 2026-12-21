@@ -26,7 +26,7 @@ La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scur
 | **Battery** | Carica, stato, tensione, corrente e potenza, un grafico della tensione dell'ultima ora e un interruttore che registra la batteria ogni minuto anche a Toolbox chiusa (lo stesso registro di Pulso 36; il CSV non viene mai cancellato). |
 | **Autostart** | Cosa parte con la console: gli script di avvio, l'avvio del Bluetooth, `launch.sh`. Puo' ripararli e rimettere l'ultima copia che funzionava (sempre con una copia di sicurezza prima). |
 | **Services** | Cosa sta girando ora, con un pallino verde o rosso: Bluetooth audio, Battery log e i servizi nativi di ZyperOS (Wi-Fi, watchdog, cambio cuffie, memoria compressa). Tieni premuto A per riavviare i nostri. |
-| **About** | Autore, versione e stile dell'icona nello scaffale (cartone, grigia o accent). |
+| **About** | Autore, versione e stile dell'icona nello scaffale (cartone, grigia o accent). Tieni premuto X per un **Device report**: un file di testo in `toolbox/report/` con modello, kernel, schermo, chip Wi-Fi e Bluetooth e altro, senza password, nomi Wi-Fi, indirizzi MAC/IP o numeri di serie, da mandare a chi ti aiuta con una console che non conosce. Non viene inviato niente da solo. |
 
 <p align="center">
   <img src="docs/img/battery.png" width="48%" alt="Battery">
@@ -60,7 +60,7 @@ Toolbox modifica solo le righe `zy_*` di `r36s-boot.txt` nella partizione di boo
 
 **Dallo R36S Store** (consigliato): apri lo store sulla console e installa *Toolbox*.
 
-**A mano:** scarica `toolbox-1.2.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.2.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
+**A mano:** scarica `toolbox-1.3.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.3.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
 
 Solo ZyperOS: altrove il launcher dice solo "Toolbox needs ZyperOS". Fatto e provato su una R36S; sugli altri dispositivi ZyperOS dovrebbe funzionare ma non e' stato provato.
 
@@ -98,7 +98,7 @@ Il driver Bluetooth include BlueZ, bluealsa (con fdk-aac e LDAC) e un `portkeys`
 
 ## Link
 
-- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.2.0>
+- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.3.0>
 - R36S Store: <https://github.com/JostenSyon/r36s-store>
 
 ## Licenza

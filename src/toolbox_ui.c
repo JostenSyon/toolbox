@@ -696,6 +696,23 @@ static void icon_apply(void) {   /* salva la scelta e rifa l icona dello scaffal
     snprintf(cmd, sizeof cmd, "python3 '%s/make_toolbox_icon.py' '%s/../images/Toolbox-image.png' %s auto >/dev/null 2>&1", appdir, appdir, ICON_NAME[iconstyle]);
     if (system(cmd)) {}
 }
+/* About: Y = report del dispositivo (report.sh make), in un thread; il file va in <app>/report/ */
+static SDL_Thread *rp_th = NULL; static volatile int rp_state = 0, rp_rc = 0; static char rp_out[300], rp_cmd[400], rp_msg[160] = ""; static int rp_kind = 0;   /* kind: 1 suggerimento "Hold to generate", 2 testo di stato (Making / Saved / errore) */
+static int rp_thread(void *u) { (void)u; rp_out[0] = 0; FILE *f = popen(rp_cmd, "r"); int r = -1; if (f) { size_t k = fread(rp_out, 1, sizeof rp_out - 1, f); rp_out[k] = 0; r = pclose(f); r = r == -1 ? -1 : (r >> 8) & 255; } rp_rc = r; rp_state = 2; return 0; }
+static void rp_start(void) {
+    if (rp_state == 1) return; if (rp_th) { SDL_WaitThread(rp_th, NULL); rp_th = NULL; }
+    snprintf(rp_cmd, sizeof rp_cmd, "sh '%s/report.sh' make 2>&1", appdir);
+    snprintf(rp_msg, sizeof rp_msg, "Making the report..."); rp_kind = 2; rp_state = 1;
+    rp_th = SDL_CreateThread(rp_thread, "rp", NULL); if (!rp_th) rp_thread(NULL);
+}
+static int btver;   /* definita piu' sotto (forza il ridisegno) */
+static void rp_poll(void) {
+    if (rp_state != 2) return;
+    if (rp_th) { SDL_WaitThread(rp_th, NULL); rp_th = NULL; } rp_state = 0;
+    char *nl = strchr(rp_out, '\n'); if (nl) *nl = 0;
+    rp_kind = 2; if (rp_rc == 0 && rp_out[0]) snprintf(rp_msg, sizeof rp_msg, "Saved:\n%.140s", rp_out); else snprintf(rp_msg, sizeof rp_msg, "The report failed.\n%.100s", rp_out[0] ? rp_out : "No details.");
+    btver++;
+}
 static void draw_about(void) {
     panel("About");
     int px = 40, py = 22, pw = 560, cx = px + pw / 2;
@@ -733,7 +750,12 @@ static void draw_about(void) {
     text(F_TINY, "github.com/JostenSyon", cx, py + 346, C_SUB, 1);
     int fx = px + 150, fy = foot_cy();
     snprintf(l, sizeof l, "Icon: %s", ICON_LABEL[iconstyle]);
-    hint(&fx, fy, "A", l); hint(&fx, fy, "B", "Back");
+    if (aprog > 0 && page == P_ABOUT) { rrect(px + 10, fy - 8, pw - 20, 16, 8, C_BADGE, 255); rrect(px + 10, fy - 8, 16 + (pw - 36) * aprog / 100, 16, 8, C_PILL, 255); }   /* X tenuto: barra (parte a 450 ms, como Services) */
+    else if (rp_msg[0] && rp_kind == 2) {   /* durante y despues: solo el texto, sin glifos */
+        char m1[160], m2[160] = ""; const char *nl = strchr(rp_msg, '\n'); snprintf(m1, sizeof m1, "%.*s", nl ? (int)(nl - rp_msg) : (int)strlen(rp_msg), rp_msg); if (nl) snprintf(m2, sizeof m2, "%s", nl + 1);
+        text(F_SMALL, m1, px + 10, fy - (m2[0] ? 11 : 0), C_SUB, 0); if (m2[0]) text(F_SMALL, m2, px + 10, fy + 11, C_SUB, 0);
+    } else if (rp_msg[0] && rp_kind == 1) { fx = px + 150; hint(&fx, fy, "X", "Hold to generate");
+    } else { fx = px + 50; hint(&fx, fy, "A", l); hint(&fx, fy, "B", "Back"); hint(&fx, fy, "X", "Device report"); }
 }
 
 static void draw(int sel);
@@ -1757,7 +1779,7 @@ int main(int argc, char **argv) {
     if (pg && !strcmp(pg, "buttons")) page = P_BUTTONS;
     if (pg && !strcmp(pg, "screen")) page = P_SCREEN;
     if (getenv("TOOLBOX_SAVELIGHT")) { ledcombo = atoi(getenv("TOOLBOX_SAVELIGHT")); light_save(); page = P_LEDCOLOR; ledval = 1; }   /* prova senza console */
-    if (pg && !strcmp(pg, "about")) page = P_ABOUT;
+    if (pg && !strcmp(pg, "about")) { page = P_ABOUT; if (getenv("TOOLBOX_REPORT")) { const char *r = getenv("TOOLBOX_REPORT"); rp_kind = 2; if (!strcmp(r, "saved")) snprintf(rp_msg, sizeof rp_msg, "Saved:\nreport/Device report 2026-12-21 14.30.txt"); else if (!strcmp(r, "making")) { snprintf(rp_msg, sizeof rp_msg, "Making the report..."); rp_state = 1; } else if (!strcmp(r, "hint")) { snprintf(rp_msg, sizeof rp_msg, "Hold to generate"); rp_kind = 1; } else if (!strcmp(r, "bar")) { rp_msg[0] = 0; rp_kind = 0; aprog = getenv("TOOLBOX_APROG") ? atoi(getenv("TOOLBOX_APROG")) : 50; } } }
     if (pg && !strcmp(pg, "startup")) {   /* prove: TOOLBOX_SUB=restore|boot, TOOLBOX_SELECT=riga, TOOLBOX_STMSG=1 (spiegazione), TOOLBOX_APROG; i dati: ZYPEROS_LAUNCH=file USERDATA_PATH=cartella */
         const char *sb = getenv("TOOLBOX_SUB"); stsub = !sb ? 0 : !strcmp(sb, "restore") ? 1 : !strcmp(sb, "boot") ? 2 : 0;
         page = P_STARTUP; stsel = getenv("TOOLBOX_SELECT") ? atoi(getenv("TOOLBOX_SELECT")) : 0; st_refresh();
@@ -1823,14 +1845,18 @@ int main(int argc, char **argv) {
         { static char lm3[160]; static Uint32 lt3;   /* i messaggi di Services spariscono da soli */
           if (strcmp(lm3, sv_msg)) { snprintf(lm3, sizeof lm3, "%s", sv_msg); lt3 = SDL_GetTicks(); }
           else if (sv_msg[0] && page == P_SERVICES && SDL_GetTicks() - lt3 > 3500) { sv_msg[0] = 0; lm3[0] = 0; btver++; } }
+        { static char lm5[160]; static Uint32 lt5;   /* il messaggio del report sparisce da solo (non mentre lavora) */
+          if (strcmp(lm5, rp_msg)) { snprintf(lm5, sizeof lm5, "%s", rp_msg); lt5 = SDL_GetTicks(); }
+          else if (rp_msg[0] && rp_state != 1 && !adown && SDL_GetTicks() - lt5 > 3500) { rp_msg[0] = 0; rp_kind = 0; lm5[0] = 0; btver++; } }
         { static char lm4[160]; static Uint32 lt4;   /* i messaggi di Battery spariscono da soli */
           if (strcmp(lm4, bat_msg)) { snprintf(lm4, sizeof lm4, "%s", bat_msg); lt4 = SDL_GetTicks(); }
           else if (bat_msg[0] && page == P_BATTERY && SDL_GetTicks() - lt4 > 3500) { bat_msg[0] = 0; lm4[0] = 0; btver++; } }
-        int holdms = page == P_STARTUP || page == P_SERVICES || page == P_BATTERY ? 3500 : 3000;   /* Startup: A tenuto 3,5 s per Restore */
+        int holdms = page == P_STARTUP || page == P_SERVICES || page == P_BATTERY || page == P_ABOUT ? 3500 : 3000;   /* Startup: A tenuto 3,5 s per Restore */
         aprog = adown ? (int)((SDL_GetTicks() - adown) * 100 / holdms) : 0;
-        if ((page == P_SERVICES || page == P_BATTERY) && adown) { int el = (int)(SDL_GetTicks() - adown); aprog = el < 450 ? 0 : (el - 450) * 100 / (holdms - 450); }   /* Services: la barra parte dopo 450 ms (una pressione breve mostra solo il suggerimento) e va da 0 a 100 fino ai 3,5 s */
+        if ((page == P_SERVICES || page == P_BATTERY || page == P_ABOUT) && adown) { int el = (int)(SDL_GetTicks() - adown); aprog = el < 450 ? 0 : (el - 450) * 100 / (holdms - 450); }   /* Services: la barra parte dopo 450 ms (una pressione breve mostra solo il suggerimento) e va da 0 a 100 fino ai 3,5 s */
         if (aprog > 100) aprog = 100;
         if (adown && SDL_GetTicks() - adown > (Uint32)holdms) { adown = 0; aprog = 0; if (page == P_KCONF) { drv_start(kmode); } else if (page == P_KDL) { sync(); if (system("reboot")) {} } else if (page == P_BATTERY) { snprintf(bw_act, sizeof bw_act, "%s", batask == 2 ? "remove" : "install"); batask = 0; bat_msg[0] = 0; if (!batfake) bw_start(2); else snprintf(bat_msg, sizeof bat_msg, "Preview only.\nNothing was changed."); btver++; }
+        else if (page == P_ABOUT) { rp_start(); btver++; }
         else if (page == P_SERVICES) { sv_build(); if (svrows[svsel].our && svrows[svsel].act) sv_restart(svrows[svsel].our); }
         else if (page == P_STARTUP) {   /* Restore: copia di sicurezza, sostituzione e sh -n li fa startup.sh */
             char out[300], arg[400], *nl; snprintf(arg, sizeof arg, "restore '%s'", stp.file); int rc = st_run(arg, out, sizeof out);
@@ -1840,7 +1866,7 @@ int main(int argc, char **argv) {
         if (bprog > 100) bprog = 100;
         if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
         if (page == P_KDL) { drv_poll(); if (k_ver != 0) { btver += k_ver; k_ver = 0; } }
-        sv_refresh_poll(); bw_poll();
+        sv_refresh_poll(); bw_poll(); rp_poll();
         if (page == P_BT) { bt_run_poll(); if (bt_need_anim) btver++; }
         if (list_moving) btver++;   /* la placca scivola: ridisegna finche' si muove */
         if (!got) {
@@ -1855,7 +1881,7 @@ int main(int argc, char **argv) {
             static Uint32 lastnav = 0; Uint32 nw = SDL_GetTicks(), ev = nw - lastnav; lastnav = nw;
             glide_ms = ev >= 90 ? 120 : ev < 30 ? 40 : (int)(120 * ev / 90);
         }
-        if (e.type == SDL_KEYUP && e.key.keysym.sym == SDLK_RETURN) { adown = 0; aprog = 0; }
+        if (e.type == SDL_KEYUP && (e.key.keysym.sym == SDLK_RETURN || (page == P_ABOUT && e.key.keysym.sym == SDLK_x))) { adown = 0; aprog = 0; if (page == P_ABOUT) btver++; }
         if (e.type == SDL_KEYUP && e.key.keysym.sym == SDLK_ESCAPE) escblock = 0;
         if (e.type == SDL_JOYBUTTONUP && e.jbutton.button == 0) escblock = 0;
         if (escblock && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) continue;
@@ -2007,8 +2033,9 @@ int main(int argc, char **argv) {
                     if (k == SDLK_DOWN) { stsel2 = (stsel2 + 1) % st_n2; btver++; }
                 }
             } else if (page == P_ABOUT) {
-                if (k == SDLK_ESCAPE) { page = P_MENU; sel = 4; }
+                if (k == SDLK_ESCAPE) { page = P_MENU; sel = 4; adown = 0; aprog = 0; }
                 if (k == SDLK_RETURN && !e.key.repeat) { iconstyle = (iconstyle + 1) % 3; icon_apply(); }
+                if (k == SDLK_x && !e.key.repeat && rp_state == 0) { snprintf(rp_msg, sizeof rp_msg, "Hold to generate"); rp_kind = 1; adown = SDL_GetTicks(); btver++; }
             } else if (page == P_KCONF) {
                 if (k == SDLK_ESCAPE) { page = P_BT; adown = 0; aprog = 0; btver++; }
                 else if (k == SDLK_RETURN && !e.key.repeat) adown = SDL_GetTicks();

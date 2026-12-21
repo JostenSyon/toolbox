@@ -1,6 +1,6 @@
 /* Tasti dalla console senza gptokeyb/PortMaster (solo se R36S_PAD=1, cioe' su ZyperOS): legge il pad con
  * SDL_GameController e lo traduce in tasti della tastiera, cosi' il resto dell'interfaccia non cambia.
- * A = Invio, B = Esc, croce e stick sinistro = frecce, L1/R1 = pagina su/giu, Start = F1.
+ * A = Invio, B = Esc, croce e stick sinistro = frecce, L1/R1 = pagina su/giu, Start = F1, X = x.
  * Tenendo premuta una direzione i tasti si ripetono (ritardo 400 ms, poi uno ogni 90 ms).
  * Va incluso dopo SDL.h: ridefinisce SDL_PollEvent, SDL_WaitEvent e SDL_WaitEventTimeout. */
 #ifndef R36S_PAD_H
@@ -50,6 +50,7 @@ static SDL_Keycode pad_button_key(int b) {
     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return SDLK_PAGEUP;
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return SDLK_PAGEDOWN;
     case SDL_CONTROLLER_BUTTON_START: return SDLK_F1;
+    case SDL_CONTROLLER_BUTTON_X: return SDLK_x;   /* About: Device report (tenuto) */
     default: return 0;
     }
 }

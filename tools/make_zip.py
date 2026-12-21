@@ -12,6 +12,7 @@ entries = [("Toolbox.sh", "package/Toolbox.sh", 0o755), ("toolbox/icon.png", "pa
            ("toolbox/make_icon.py", "package/toolbox/make_icon.py", 0o644),
            ("toolbox/make_toolbox_icon.py", "package/toolbox/make_toolbox_icon.py", 0o644)]
 entries.append(("toolbox/battery-service.sh", "package/toolbox/battery-service.sh", 0o755))
+entries.append(("toolbox/report.sh", "package/toolbox/report.sh", 0o755))
 for f in ("pulso36-registro", "pulso36-registro-sd", "boot-hook.sh"):   # copias identicas a las del fork de Pulso 36 (sistema/)
     entries.append(("toolbox/battery/" + f, "package/toolbox/battery/" + f, 0o755))
 entries.append(("toolbox/battery.sh", "package/toolbox/battery.sh", 0o755))
