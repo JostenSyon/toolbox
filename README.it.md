@@ -47,7 +47,7 @@ Toolbox modifica solo le righe `zy_*` di `r36s-boot.txt` nella partizione di boo
 
 **Dallo R36S Store** (consigliato): apri lo store sulla console e installa *Toolbox*.
 
-**A mano:** scarica `toolbox-1.0.0.zip` dalla [release](https://github.com/JostenSyon/r36s-store/releases/tag/toolbox-v1.0.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
+**A mano:** scarica `toolbox-1.1.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.1.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
 
 Solo ZyperOS: altrove il launcher dice solo "Toolbox needs ZyperOS". Fatto e provato su una R36S; sugli altri dispositivi ZyperOS dovrebbe funzionare ma non e' stato provato.
 
@@ -79,9 +79,13 @@ I font sono quelli di ZyperOS, che non stanno in questo repository: metti `title
 - `docker/`, `compat/`, `build.sh`, `tools/make_zip.py` la compilazione
 - `docs/img/` screenshot
 
+## Codice di terzi
+
+Il driver Bluetooth include BlueZ, bluealsa (con fdk-aac e LDAC) e un `portkeys` modificato di [ZyperOS](https://github.com/tarikbc/ZyperOS) (GPL-3.0). La modifica a `portkeys` e' `package/toolbox/bt/portkeys-zyperos-1.1.2.patch`, da applicare a ZyperOS 1.1.2; gli altri programmi sono i progetti originali, compilati per aarch64.
+
 ## Link
 
-- Release: <https://github.com/JostenSyon/r36s-store/releases/tag/toolbox-v1.0.0>
+- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.1.0>
 - R36S Store: <https://github.com/JostenSyon/r36s-store>
 
 ## Licenza

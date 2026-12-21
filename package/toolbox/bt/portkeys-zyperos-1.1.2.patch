@@ -1,0 +1,56 @@
+diff --git a/tools/portkeys.c b/tools/portkeys.c
+index d14973e..2f7ca13 100644
+--- a/tools/portkeys.c
++++ b/tools/portkeys.c
+@@ -153,6 +153,7 @@ struct dma_buf_sync { __u64 flags; };
+ #include <unistd.h>
+ 
+ #include "battempty.h"
++#include "btvol.h"
+ #include "heat.h"
+ #include "hud.h"
+ #include "hudmenu.h"
+@@ -317,10 +318,43 @@ static int jack_in(void)
+ 	return HAS(sw, SW_HEADPHONE_INSERT) ? 1 : 0;
+ }
+ 
++/* The headset's own volume, kept at the level the keys show. A port's sound
++ * that goes to a Bluetooth headset passes the codec by, so the keys moved
++ * nothing there (the launcher mirrors the level to it in bt_volume_follow,
++ * src/aout_route.c, and is stopped while a port runs). Same as there: the
++ * headset bt-alsa.sh published in /tmp/zyperos_btsink, 0..PK_VOL_MAX onto
++ * AVRCP's 0..127, sent when the level or the headset changes. Read at each
++ * key press, which is the only time it matters; nothing here looks on a
++ * timer. A failed send is said, and the next press tries again. */
++static void apply_headset_volume(void)
++{
++	static int  sent = -1;
++	static char sent_to[64];
++	char        sink[64];
++	FILE       *f = fopen("/tmp/zyperos_btsink", "r");
++	int         v;
++
++	if (!f) { sent = -1; sent_to[0] = '\0'; return; }
++	if (!fgets(sink, sizeof sink, f)) sink[0] = '\0';
++	fclose(f);
++	sink[strcspn(sink, "\r\n")] = '\0';
++	if (!sink[0]) { sent = -1; sent_to[0] = '\0'; return; }
++	v = (L.vol * 127 + PK_VOL_MAX / 2) / PK_VOL_MAX;
++	if (v == sent && !strcmp(sink, sent_to)) return;
++	if (!btvol_set(sink, v)) {
++		fprintf(stderr, "portkeys: the headset %s took no volume %d/127\n", sink, v);
++		return;
++	}
++	sent = v;
++	snprintf(sent_to, sizeof sent_to, "%s", sink);
++	fprintf(stderr, "portkeys: headset %s volume %d/127 (level %d of %d)\n", sink, v, L.vol, PK_VOL_MAX);
++}
++
+ static void apply_volume(void)
+ {
+ 	if (L.vol < 0) return;
+ 	pkdev_volume(mixer, L.vol, jack_in() != 0);
++	apply_headset_volume();
+ }
+ 
+ /* A plug in or out, or a resync that read the jack's switch again: the other
