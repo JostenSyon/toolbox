@@ -1,5 +1,5 @@
 #!/bin/sh
-# Toolbox, pagina Startup: controlla cio' che parte all'avvio e lo ripara, senza mai toccare altro che le righe nostre.
+# Toolbox, pagina Autostart: controlla cio' che parte all'avvio e lo ripara, senza mai toccare altro che le righe nostre.
 #   startup.sh check            -> chiave=valore: cosa c'e' e in che stato (non scrive niente)
 #   startup.sh plan             -> cosa cambierebbe 'restore' (non scrive niente)
 #   startup.sh repair           -> rimette SOLO le righe che mancano (boot-hook.sh ensure, patch_launcher.py hook-apply)

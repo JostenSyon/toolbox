@@ -142,7 +142,7 @@ static void hint(int *x, int y, const char *key, const char *label) { /* cerchie
 
 /* menu a schede (sinistra/destra o L1/R1): Toolbox, Test, Hardware */
 static const char *TAB_NAME[3] = {"Toolbox", "Test", "Hardware"};
-static const char *TAB_ROWS[3][4] = {{"LED", "Bluetooth", "Startup", "About"}, {"Audio test", "Screen test", "Buttons test"}, {"Change panel", "Change board", ""}};
+static const char *TAB_ROWS[3][4] = {{"LED", "Bluetooth", "Autostart", "About"}, {"Audio test", "Screen test", "Buttons test"}, {"Change panel", "Change board", ""}};
 static const int TAB_N[3] = {4, 3, 2};
 static int tab = 0, tsel[3] = {0, 0, 0}, tab_dir = 0; static Uint32 tab_t0 = 0;   /* cambio scheda: nome 96 u, righe 64 u, 160 ms curva out */
 static int list_xoff = 0;
@@ -1138,13 +1138,13 @@ static void st_add(const char *lab, const char *val, int s, int dim, const char 
 static const char *ST_VAL[4] = {"OK", "Missing", "Broken", "Not needed"};
 static void st_build(void) {
     stn = 0; int gone = stc.hook == ST_MISSING;
-    st_add("Autostart", ST_VAL[stc.hook], stc.hook, stc.hook == ST_NONE, "One line in launch.sh that starts your boot scripts.",
+    st_add("Run boot scripts", ST_VAL[stc.hook], stc.hook, stc.hook == ST_NONE, "One line in launch.sh that starts your boot scripts.",
            stc.hook == ST_OK ? "It is in place." : gone ? "An update removed it. Repair puts it back." : stc.hook == ST_BROKEN ? "A line there is not ours. Repair leaves it." : "Nothing uses it yet.");
     if (stc.bt != ST_NONE) st_add("Bluetooth start", ST_VAL[stc.bt], stc.bt, 0, "Two lines in launch.sh start the headset driver.",
            stc.bt == ST_OK ? "Both are in place." : stc.bt == ST_MISSING ? "An update removed them. Repair puts them back." : "A line there is not ours. Repair leaves it.");
     for (int i = 0; i < stc.nsc; i++) st_add(stc.scn[i], stc.scs[i] == ST_OK ? "OK" : "Broken", stc.scs[i], 0,
            stc.scs[i] == ST_OK ? (gone ? "The script is fine, but nothing starts it." : "The script is there, runs and has no errors.") : "The script is not runnable or has an error.",
-           stc.scs[i] == ST_OK ? (gone ? "Repair brings Autostart back." : "It starts at every boot.") : "It will not run at boot.");
+           stc.scs[i] == ST_OK ? (gone ? "Repair puts that line back." : "It starts at every boot.") : "It will not run at boot.");
     if (!stc.nsc) st_add("Boot scripts", "None", ST_OK, 1, "No script in boot.d.", "Nothing starts from there.");
     int foreign = stc.hook == ST_BROKEN || stc.bt == ST_BROKEN;
     st_add("launch.sh", stc.syn != ST_OK || foreign ? "Broken" : "OK", stc.syn != ST_OK || foreign ? ST_BROKEN : ST_OK, 0,
@@ -1167,7 +1167,7 @@ static void st_footer(void) {   /* messaggio dopo A, o la frase d'allarme; i tas
     else if (stc.hook == ST_BROKEN || stc.bt == ST_BROKEN) { snprintf(l1, sizeof l1, "launch.sh has a line we did not add."); snprintf(l2, sizeof l2, "Repair leaves it alone."); }
     else if (stc.hook == ST_MISSING) {
         int pulso = 0; for (int i = 0; i < stc.nsc; i++) if (!strncmp(stc.scn[i], "pulso", 5)) pulso = 1;
-        snprintf(l1, sizeof l1, "An update removed Autostart.");
+        snprintf(l1, sizeof l1, "An update removed the line that runs boot scripts.");
         if (pulso && stc.bt != ST_NONE) snprintf(l2, sizeof l2, "Pulso and Bluetooth will not start at boot.");
         else if (pulso) snprintf(l2, sizeof l2, "Pulso will not start at boot.");
         else if (stc.bt != ST_NONE) snprintf(l2, sizeof l2, "Bluetooth will not start at boot.");
@@ -1194,7 +1194,7 @@ static void draw_strestore(void) {
     snprintf(l, sizeof l, "Copy of %s, %s", d, hh); text(F_MENU, l, cx, y, C_TEXT, 1);
     text(F_SMALL, "Checked: no errors, our lines are there.", cx, py + 120, C_SUB, 1);
     text(F_SMALL, "launch.sh will change like this:", cx, py + 168, C_SUB, 1);
-    char a[96] = ""; if (stp.hook_back) snprintf(a, sizeof a, "Autostart"); if (stp.bt_back) snprintf(a + strlen(a), sizeof a - strlen(a), "%sBluetooth start", a[0] ? ", " : "");
+    char a[96] = ""; if (stp.hook_back) snprintf(a, sizeof a, "Run boot scripts"); if (stp.bt_back) snprintf(a + strlen(a), sizeof a - strlen(a), "%sBluetooth start", a[0] ? ", " : "");
     snprintf(l, sizeof l, "Puts back: %s", a[0] ? a : "none of our lines"); text(F_SMALL, l, cx, py + 206, C_TEXT, 1);
     if (stp.drops) snprintf(l, sizeof l, "Takes away: %d line%s of the current file", stp.drops, stp.drops == 1 ? "" : "s"); else snprintf(l, sizeof l, "Takes away: nothing");
     text(F_SMALL, l, cx, py + 236, stp.drops ? warn : C_TEXT, 1);
@@ -1212,20 +1212,20 @@ static void draw_startup(void) {
     if (stsub == 2) {   /* sola lettura: tutto cio' che parte al boot */
         int n = 0; static char v[10][40]; int gone = stc.hook == ST_MISSING;
         #define BOOTROW(L, S, ST) { lab[n] = (L); snprintf(v[n], 40, "%s", (S)); val[n] = v[n]; dim[n] = 0; if ((ST) != ST_OK) list_warn |= 1 << n; n++; }
-        if (stc.hook != ST_NONE) BOOTROW("Autostart", stc.hook == ST_OK ? "launch.sh" : ST_VAL[stc.hook], stc.hook)
+        if (stc.hook != ST_NONE) BOOTROW("Run boot scripts", stc.hook == ST_OK ? "launch.sh" : ST_VAL[stc.hook], stc.hook)
         if (stc.bt != ST_NONE) BOOTROW("Bluetooth start", stc.bt == ST_OK ? "launch.sh, 2 lines" : ST_VAL[stc.bt], stc.bt)
-        for (int i = 0; i < stc.nsc && n < 10; i++) BOOTROW(stc.scn[i], stc.scs[i] != ST_OK ? "Broken" : gone ? "Waits for Autostart" : "boot.d", stc.scs[i] != ST_OK ? ST_BROKEN : gone ? ST_MISSING : ST_OK)
+        for (int i = 0; i < stc.nsc && n < 10; i++) BOOTROW(stc.scn[i], stc.scs[i] != ST_OK ? "Broken" : gone ? "Not started" : "boot.d", stc.scs[i] != ST_OK ? ST_BROKEN : gone ? ST_MISSING : ST_OK)
         if (!n) { lab[n] = "Nothing starts at boot"; val[n] = ""; dim[n++] = 1; }
         st_n2 = n; if (stsel2 >= n) stsel2 = 0;
         list_ha = ""; list_keep = 0;
-        if (gone) { list_f1 = "These do not run now."; list_f2 = "Repair puts Autostart back."; list_keep = 1; }
+        if (gone) { list_f1 = "These do not run now."; list_f2 = "Repair puts that line back."; list_keep = 1; }
         list_panel("What starts at boot", n, lab, val, dim, stsel2, &sttop2, &bottom);
         list_keep = 0; list_warn = 0; list_f1 = list_f2 = NULL; list_ha = "Select";
         return;
     }
     for (int i = 0; i < stn; i++) { lab[i] = strows[i].lab; val[i] = strows[i].val; dim[i] = strows[i].dim; if (strows[i].s == ST_MISSING || strows[i].s == ST_BROKEN) list_warn |= 1 << i; }
     st_footer();
-    list_panel("Startup", stn, lab, val, dim, stsel, &sttop, &bottom);
+    list_panel("Autostart", stn, lab, val, dim, stsel, &sttop, &bottom);
     list_keep = 0; list_warn = 0; list_f1 = list_f2 = NULL;
 }
 static void draw_menu(int sel) {
