@@ -11,6 +11,7 @@ entries = [("Toolbox.sh", "package/Toolbox.sh", 0o755), ("toolbox/icon.png", "pa
            ("toolbox/toolbox-ui", "build/toolbox-ui", 0o755), ("toolbox/zy_look.py", "package/toolbox/zy_look.py", 0o644),
            ("toolbox/make_icon.py", "package/toolbox/make_icon.py", 0o644),
            ("toolbox/make_toolbox_icon.py", "package/toolbox/make_toolbox_icon.py", 0o644)]
+entries.append(("toolbox/startup.sh", "package/toolbox/startup.sh", 0o755))
 entries.append(("toolbox/bt/bt.sh", "package/toolbox/bt/bt.sh", 0o755))
 entries.append(("toolbox/bt/kernel.sha256", "package/toolbox/bt/kernel.sha256", 0o644))
 entries.append(("toolbox/bt/kcheck.py", "package/toolbox/bt/kcheck.py", 0o644))

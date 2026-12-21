@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <time.h>
 
 typedef struct { Uint8 r, g, b; } Col;
 static SDL_Renderer *R;
@@ -141,12 +142,12 @@ static void hint(int *x, int y, const char *key, const char *label) { /* cerchie
 
 /* menu a schede (sinistra/destra o L1/R1): Toolbox, Test, Hardware */
 static const char *TAB_NAME[3] = {"Toolbox", "Test", "Hardware"};
-static const char *TAB_ROWS[3][3] = {{"LED", "Bluetooth", "About"}, {"Audio test", "Screen test", "Buttons test"}, {"Change panel", "Change board", ""}};
-static const int TAB_N[3] = {3, 3, 2};
+static const char *TAB_ROWS[3][4] = {{"LED", "Bluetooth", "Startup", "About"}, {"Audio test", "Screen test", "Buttons test"}, {"Change panel", "Change board", ""}};
+static const int TAB_N[3] = {4, 3, 2};
 static int tab = 0, tsel[3] = {0, 0, 0}, tab_dir = 0; static Uint32 tab_t0 = 0;   /* cambio scheda: nome 96 u, righe 64 u, 160 ms curva out */
 static int list_xoff = 0;
 static const char **list_tabs = NULL; static int list_tab_n = 0, list_tab_on = 0;   /* se list_tabs c'e', l'intestazione e' la barra delle schede */
-enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CONFIRM, P_ABOUT, P_AUDIO, P_BT, P_KCONF, P_KDL };
+enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CONFIRM, P_ABOUT, P_AUDIO, P_BT, P_KCONF, P_KDL, P_STARTUP };
 static int page = P_MENU, pattern = 0;
 #define NPATTERNS 9
 static int pressed[32], nbuttons = 0, hat = 0, axis_dir[8], axis_val[8];
@@ -869,6 +870,7 @@ static int bt_play_start(void) {
  * Un valore piu' lungo del suo posto scorre avanti e indietro, solo nella riga col cursore (attesa 1400 ms, 70 unita' al secondo,
  * ferma 900 ms alla fine); le altre righe lo accorciano. Ritorna 1 se qualcosa si muove (da ridisegnare). */
 #define LIST_ROWS 6
+static int list_keep = 0, list_warn = 0;   /* keep: il testo del piede sta a sinistra e i tasti A/B restano a destra; warn: righe con il valore in colore di avviso (bit per riga) */
 static int list_dot = -1;   /* riga con il pallino verde (running) accanto al valore */
 static const char *list_ha = "Select", *list_hb = "Back", *list_f1 = NULL, *list_f2 = NULL;   /* f1/f2: testo nel piede al posto della legenda */
 static int list_panel(const char *title, int n, const char **lab, const char **val, const int *dim, int sel, int *top, int *py_out) {
@@ -933,7 +935,7 @@ static int list_panel(const char *title, int n, const char **lab, const char **v
     for (int i = *top - 1; i <= *top + vis && i < n; i++) {
         if (i < 0) continue;
         int yc = y0 + (i - *top) * row_h + (int)off + row_h / 2, foc = i == sel;
-        Col tc = foc ? C_PILLTEXT : dim[i] ? C_SUB : C_SOFT, vc = foc ? col_mix(C_PILL, C_PILLTEXT, 0.72f) : C_SUB;
+        Col tc = foc ? C_PILLTEXT : dim[i] ? C_SUB : C_SOFT, vc = foc ? col_mix(C_PILL, C_PILLTEXT, 0.72f) : (list_warn >> i & 1) ? (dark ? (Col){255, 190, 90} : (Col){170, 90, 0}) : C_SUB;
         int lw = 0, tw = 0; TTF_SizeUTF8(F_MENU, lab[i], &lw, NULL); TTF_SizeUTF8(F_MENU, val[i], &tw, NULL);
         int maxw = cw - lw - gap, vr = px + pw - pad;
         text(F_MENU, lab[i], px + pad + list_xoff, yc, tc, 0);
@@ -958,9 +960,13 @@ static int list_panel(const char *title, int n, const char **lab, const char **v
     SDL_SetRenderDrawColor(R, C_LINE.r, C_LINE.g, C_LINE.b, 255);   /* sotto le righe: filetto e legenda dei tasti dentro il pannello, come ZyperOS */
     int fry = y0 + LIST_ROWS * row_h + pad / 4, fcy = (fry + 2 + py + ph - fr) / 2;   /* al centro tra il filetto e il bordo del pannello */
     SDL_Rect fl = {px + pad, fry, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &fl);
-    if (list_f1 && list_f2) { text(F_TINY, list_f1, px + pw / 2, fcy - 8, C_SUB, 1); text(F_TINY, list_f2, px + pw / 2, fcy + 9, C_SUB, 1); }
+    if (list_keep && list_f1) {
+        text(F_TINY, list_f1, px + pad, list_f2 ? fcy - 8 : fcy, C_SUB, 0); if (list_f2) text(F_TINY, list_f2, px + pad, fcy + 9, C_SUB, 0);
+        int fx = px + pw - pad - (list_ha[0] ? 170 : 80); if (list_ha[0]) hint(&fx, fcy, "A", list_ha); hint(&fx, fcy, "B", list_hb);
+    }
+    else if (list_f1 && list_f2) { text(F_TINY, list_f1, px + pw / 2, fcy - 8, C_SUB, 1); text(F_TINY, list_f2, px + pw / 2, fcy + 9, C_SUB, 1); }
     else if (list_f1) text(F_SMALL, list_f1, px + pw / 2, fcy, C_SUB, 1);
-    else { int fx = px + pw / 2 - 70; hint(&fx, fcy, "A", list_ha); hint(&fx, fcy, "B", list_hb); }
+    else { int fx = px + pw / 2 - (list_ha[0] ? 70 : 20); if (list_ha[0]) hint(&fx, fcy, "A", list_ha); hint(&fx, fcy, "B", list_hb); }
     if (py_out) *py_out = py + ph;
     return moving;
 }
@@ -1083,9 +1089,148 @@ static void draw_bt(int sel) {
     bt_need_anim = list_panel("Bluetooth", n, l2, v2p, d2, vsel, &bttop, &bottom); list_dot = -1;
     list_f1 = list_f2 = NULL;
 }
+/* ---- Startup: diagnosi di cio' che parte all'avvio. Legge e ripara con toolbox/startup.sh (stessi controlli di patch_launcher.py e boot-hook.sh: solo righe nostre). ---- */
+enum { ST_OK, ST_MISSING, ST_BROKEN, ST_NONE };   /* ST_NONE: non serve (nessuno script, nessun driver) */
+typedef struct { char lab[32], val[28], w1[72], w2[72]; int s, dim; } StRow;
+static struct { int hook, bt, syn, nsc, nbk, fixable; char latest[24], restore[300]; char scn[8][40]; int scs[8]; } stc;
+static struct { char file[300], stamp[24]; int adds, drops, hook_back, bt_back; } stp;
+static int stsel = 0, stsub = 0, stsel2 = 0;   /* stsub: 0 lista, 1 Restore (riepilogo), 2 cosa parte */
+static char st_msg[160] = "";   /* due righe separate da \n; sparisce da sola dopo ~3,5 s */
+static StRow strows[16]; static int stn = 0, st_n2 = 1;
+static int st_run(const char *args, char *out, int n) {   /* esegue startup.sh e ne legge l'uscita; ritorna 0 se il comando e' riuscito */
+    char cmd[700]; snprintf(cmd, sizeof cmd, "sh '%s/startup.sh' %s 2>&1", appdir, args);
+    out[0] = 0; FILE *f = popen(cmd, "r"); if (!f) return -1;
+    size_t k = fread(out, 1, n - 1, f); out[k] = 0; int r = pclose(f);
+    return r == -1 ? -1 : (r >> 8) & 255;
+}
+static const char *st_val(const char *out, const char *key, char *dst, int n) {   /* riga "chiave=valore" */
+    size_t kl = strlen(key); dst[0] = 0;
+    for (const char *p = out; *p; ) { const char *e = strchr(p, '\n'); size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l > kl && !strncmp(p, key, kl) && p[kl] == '=') { snprintf(dst, n, "%.*s", (int)(l - kl - 1), p + kl + 1); return dst; }
+        if (!e) break; p = e + 1; }
+    return NULL;
+}
+static int st_state(const char *v) { return !v ? ST_BROKEN : !strcmp(v, "ok") ? ST_OK : !strcmp(v, "missing") ? ST_MISSING : !strcmp(v, "none") ? ST_NONE : ST_BROKEN; }
+static void st_check(void) {
+    static char out[4096], v[320]; memset(&stc, 0, sizeof stc);
+    st_run("check", out, sizeof out);
+    stc.hook = st_state(st_val(out, "hook", v, sizeof v)); stc.bt = st_state(st_val(out, "bt", v, sizeof v));
+    stc.syn = st_val(out, "syntax", v, sizeof v) && !strcmp(v, "ok") ? ST_OK : ST_BROKEN;
+    stc.nbk = st_val(out, "backups", v, sizeof v) ? atoi(v) : 0;
+    if (st_val(out, "latest", v, sizeof v)) snprintf(stc.latest, sizeof stc.latest, "%s", v);
+    if (st_val(out, "restore", v, sizeof v)) snprintf(stc.restore, sizeof stc.restore, "%s", v);
+    for (const char *p = out; *p && stc.nsc < 8; ) { const char *e = strchr(p, '\n'); size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l > 7 && !strncmp(p, "script=", 7)) { char t[80]; snprintf(t, sizeof t, "%.*s", (int)(l - 7), p + 7); char *c = strrchr(t, ':');
+            if (c) { *c = 0; snprintf(stc.scn[stc.nsc], 40, "%s", t); stc.scs[stc.nsc++] = !strcmp(c + 1, "ok") ? ST_OK : ST_BROKEN; } }
+        if (!e) break; p = e + 1; }
+    stc.fixable = (stc.hook == ST_MISSING) + (stc.bt == ST_MISSING) * 2 > 0 ? (stc.hook == ST_MISSING) + (stc.bt == ST_MISSING) : 0;
+}
+static void st_date(const char *stamp, char *d, int n) {   /* 20261219-211400 -> "Today" / "19 Dec" */
+    static const char *M[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    int y = 0, mo = 0, da = 0; if (sscanf(stamp, "%4d%2d%2d", &y, &mo, &da) != 3 || mo < 1 || mo > 12) { snprintf(d, n, "-"); return; }
+    time_t t = time(NULL); struct tm *lt = localtime(&t);
+    if (lt && lt->tm_year + 1900 == y && lt->tm_mon + 1 == mo && lt->tm_mday == da) snprintf(d, n, "Today"); else snprintf(d, n, "%d %s", da, M[mo - 1]);
+}
+static void st_add(const char *lab, const char *val, int s, int dim, const char *w1, const char *w2) {
+    StRow *r = &strows[stn++]; snprintf(r->lab, sizeof r->lab, "%s", lab); snprintf(r->val, sizeof r->val, "%s", val);
+    snprintf(r->w1, sizeof r->w1, "%s", w1); snprintf(r->w2, sizeof r->w2, "%s", w2); r->s = s; r->dim = dim;
+}
+static const char *ST_VAL[4] = {"OK", "Missing", "Broken", "Not needed"};
+static void st_build(void) {
+    stn = 0; int gone = stc.hook == ST_MISSING;
+    st_add("Autostart", ST_VAL[stc.hook], stc.hook, stc.hook == ST_NONE, "One line in launch.sh that starts your boot scripts.",
+           stc.hook == ST_OK ? "It is in place." : gone ? "An update removed it. Repair puts it back." : stc.hook == ST_BROKEN ? "A line there is not ours. Repair leaves it." : "Nothing uses it yet.");
+    if (stc.bt != ST_NONE) st_add("Bluetooth start", ST_VAL[stc.bt], stc.bt, 0, "Two lines in launch.sh start the headset driver.",
+           stc.bt == ST_OK ? "Both are in place." : stc.bt == ST_MISSING ? "An update removed them. Repair puts them back." : "A line there is not ours. Repair leaves it.");
+    for (int i = 0; i < stc.nsc; i++) st_add(stc.scn[i], stc.scs[i] == ST_OK ? "OK" : "Broken", stc.scs[i], 0,
+           stc.scs[i] == ST_OK ? (gone ? "The script is fine, but nothing starts it." : "The script is there, runs and has no errors.") : "The script is not runnable or has an error.",
+           stc.scs[i] == ST_OK ? (gone ? "Repair brings Autostart back." : "It starts at every boot.") : "It will not run at boot.");
+    if (!stc.nsc) st_add("Boot scripts", "None", ST_OK, 1, "No script in boot.d.", "Nothing starts from there.");
+    int foreign = stc.hook == ST_BROKEN || stc.bt == ST_BROKEN;
+    st_add("launch.sh", stc.syn != ST_OK || foreign ? "Broken" : "OK", stc.syn != ST_OK || foreign ? ST_BROKEN : ST_OK, 0,
+           stc.syn != ST_OK ? "launch.sh has an error." : foreign ? "launch.sh has a line we did not add." : "launch.sh has no errors.",
+           stc.syn != ST_OK ? "Restore last valid can bring it back." : foreign ? "Repair leaves it alone." : "Only our lines are in it.");
+    char d[24], v[40]; if (stc.nbk) { st_date(stc.latest, d, sizeof d); snprintf(v, sizeof v, "%d, %s", stc.nbk, d); } else snprintf(v, sizeof v, "None");
+    st_add("Backups", v, ST_OK, !stc.nbk, stc.nbk ? "Safety copies of launch.sh, newest kept." : "Copies appear when launch.sh changes.", stc.nbk ? "Restore uses the last good one." : "");
+    if (stc.fixable) snprintf(v, sizeof v, "%d to fix", stc.fixable); else snprintf(v, sizeof v, "Nothing to fix");
+    st_add("Repair", v, ST_OK, !stc.fixable, "Puts back only the missing lines.", "The rest of launch.sh is not touched.");
+    if (stc.restore[0]) { const char *b = strrchr(stc.restore, '.'); (void)b; char st[24]; const char *f = strstr(stc.restore, "launch.sh."); snprintf(st, sizeof st, "%.8s", f ? f + 10 : ""); st_date(st, d, sizeof d); } else snprintf(d, sizeof d, "None");
+    st_add("Restore last valid", d, ST_OK, !stc.restore[0], "Puts back the last good copy of launch.sh.", "A shows what changes first.");
+    st_add("What starts at boot", "", ST_OK, 0, "Everything that starts at boot.", "Read only.");
+}
+static void st_say(const char *a, const char *b) { snprintf(st_msg, sizeof st_msg, "%s\n%s", a, b); btver++; }
+static void st_refresh(void) { st_check(); st_build(); if (stsel >= stn) stsel = 0; btver++; }
+static void st_footer(void) {   /* messaggio dopo A, o la frase d'allarme; i tasti A/B restano */
+    static char l1[80], l2[80]; l1[0] = l2[0] = 0;
+    if (st_msg[0]) { const char *nl = strchr(st_msg, '\n'); snprintf(l1, sizeof l1, "%.*s", nl ? (int)(nl - st_msg) : (int)strlen(st_msg), st_msg); if (nl) snprintf(l2, sizeof l2, "%s", nl + 1); }
+    else if (stc.syn != ST_OK) { snprintf(l1, sizeof l1, "launch.sh has an error."); snprintf(l2, sizeof l2, "The console may not start well."); }
+    else if (stc.hook == ST_BROKEN || stc.bt == ST_BROKEN) { snprintf(l1, sizeof l1, "launch.sh has a line we did not add."); snprintf(l2, sizeof l2, "Repair leaves it alone."); }
+    else if (stc.hook == ST_MISSING) {
+        int pulso = 0; for (int i = 0; i < stc.nsc; i++) if (!strncmp(stc.scn[i], "pulso", 5)) pulso = 1;
+        snprintf(l1, sizeof l1, "An update removed Autostart.");
+        if (pulso && stc.bt != ST_NONE) snprintf(l2, sizeof l2, "Pulso and Bluetooth will not start at boot.");
+        else if (pulso) snprintf(l2, sizeof l2, "Pulso will not start at boot.");
+        else if (stc.bt != ST_NONE) snprintf(l2, sizeof l2, "Bluetooth will not start at boot.");
+        else snprintf(l2, sizeof l2, "Your boot scripts will not start.");
+    }
+    else if (stc.bt == ST_MISSING) { snprintf(l1, sizeof l1, "An update removed the Bluetooth start lines."); snprintf(l2, sizeof l2, "The headset will not start at boot."); }
+    else for (int i = 0; i < stc.nsc; i++) if (stc.scs[i] != ST_OK) { snprintf(l1, sizeof l1, "%s will not run at boot.", stc.scn[i]); snprintf(l2, sizeof l2, "It is not runnable or has an error."); break; }
+    list_f1 = l1[0] ? l1 : NULL; list_f2 = l2[0] ? l2 : NULL; list_keep = 1;
+}
+static void st_plan(void) {   /* cosa cambierebbe Restore: lo calcola startup.sh, senza scrivere */
+    static char out[1024], v[320], arg[400]; memset(&stp, 0, sizeof stp);
+    snprintf(arg, sizeof arg, "plan '%s'", stc.restore); if (st_run(arg, out, sizeof out)) return;
+    if (st_val(out, "file", v, sizeof v)) snprintf(stp.file, sizeof stp.file, "%s", v);
+    if (st_val(out, "stamp", v, sizeof v)) snprintf(stp.stamp, sizeof stp.stamp, "%s", v);
+    stp.adds = st_val(out, "adds", v, sizeof v) ? atoi(v) : 0; stp.drops = st_val(out, "drops", v, sizeof v) ? atoi(v) : 0;
+    stp.hook_back = st_val(out, "hook_back", v, sizeof v) ? atoi(v) : 0; stp.bt_back = st_val(out, "bt_back", v, sizeof v) ? atoi(v) : 0;
+}
+static void draw_strestore(void) {
+    panel("Restore last valid");
+    int px = 15, py = 40, pw = 610, cx = px + pw / 2;
+    Col warn = dark ? (Col){255, 190, 90} : (Col){170, 90, 0};
+    char l[96], d[24], hh[8] = ""; int y = py + 84;
+    st_date(stp.stamp, d, sizeof d); if (strlen(stp.stamp) >= 13) snprintf(hh, sizeof hh, "%.2s:%.2s", stp.stamp + 9, stp.stamp + 11);
+    snprintf(l, sizeof l, "Copy of %s, %s", d, hh); text(F_MENU, l, cx, y, C_TEXT, 1);
+    text(F_SMALL, "Checked: no errors, our lines are there.", cx, py + 120, C_SUB, 1);
+    text(F_SMALL, "launch.sh will change like this:", cx, py + 168, C_SUB, 1);
+    char a[96] = ""; if (stp.hook_back) snprintf(a, sizeof a, "Autostart"); if (stp.bt_back) snprintf(a + strlen(a), sizeof a - strlen(a), "%sBluetooth start", a[0] ? ", " : "");
+    snprintf(l, sizeof l, "Puts back: %s", a[0] ? a : "none of our lines"); text(F_SMALL, l, cx, py + 206, C_TEXT, 1);
+    if (stp.drops) snprintf(l, sizeof l, "Takes away: %d line%s of the current file", stp.drops, stp.drops == 1 ? "" : "s"); else snprintf(l, sizeof l, "Takes away: nothing");
+    text(F_SMALL, l, cx, py + 236, stp.drops ? warn : C_TEXT, 1);
+    text(F_SMALL, "The current file is saved as a copy first.", cx, py + 290, C_SUB, 1);
+    int fy = foot_cy();
+    if (aprog > 0) { rrect(px + 35, fy - 8, pw - 70, 16, 8, C_BADGE, 255); rrect(px + 35, fy - 8, 16 + (pw - 70 - 16) * aprog / 100, 16, 8, C_PILL, 255); }
+    else { int fx = px + 120; hint(&fx, fy, "A", "Hold to restore"); hint(&fx, fy, "B", "Cancel"); }
+}
+static void draw_startup(void) {
+    static int sttop = 0, sttop2 = 0;
+    if (stsub == 1) { draw_strestore(); return; }
+    st_build();
+    const char *lab[12], *val[12]; int dim[12], bottom = 0;
+    list_ha = "Select"; list_hb = "Back"; list_f1 = list_f2 = NULL; list_warn = 0;
+    if (stsub == 2) {   /* sola lettura: tutto cio' che parte al boot */
+        int n = 0; static char v[10][40]; int gone = stc.hook == ST_MISSING;
+        #define BOOTROW(L, S, ST) { lab[n] = (L); snprintf(v[n], 40, "%s", (S)); val[n] = v[n]; dim[n] = 0; if ((ST) != ST_OK) list_warn |= 1 << n; n++; }
+        if (stc.hook != ST_NONE) BOOTROW("Autostart", stc.hook == ST_OK ? "launch.sh" : ST_VAL[stc.hook], stc.hook)
+        if (stc.bt != ST_NONE) BOOTROW("Bluetooth start", stc.bt == ST_OK ? "launch.sh, 2 lines" : ST_VAL[stc.bt], stc.bt)
+        for (int i = 0; i < stc.nsc && n < 10; i++) BOOTROW(stc.scn[i], stc.scs[i] != ST_OK ? "Broken" : gone ? "Waits for Autostart" : "boot.d", stc.scs[i] != ST_OK ? ST_BROKEN : gone ? ST_MISSING : ST_OK)
+        if (!n) { lab[n] = "Nothing starts at boot"; val[n] = ""; dim[n++] = 1; }
+        st_n2 = n; if (stsel2 >= n) stsel2 = 0;
+        list_ha = ""; list_keep = 0;
+        if (gone) { list_f1 = "These do not run now."; list_f2 = "Repair puts Autostart back."; list_keep = 1; }
+        list_panel("What starts at boot", n, lab, val, dim, stsel2, &sttop2, &bottom);
+        list_keep = 0; list_warn = 0; list_f1 = list_f2 = NULL; list_ha = "Select";
+        return;
+    }
+    for (int i = 0; i < stn; i++) { lab[i] = strows[i].lab; val[i] = strows[i].val; dim[i] = strows[i].dim; if (strows[i].s == ST_MISSING || strows[i].s == ST_BROKEN) list_warn |= 1 << i; }
+    st_footer();
+    list_panel("Startup", stn, lab, val, dim, stsel, &sttop, &bottom);
+    list_keep = 0; list_warn = 0; list_f1 = list_f2 = NULL;
+}
 static void draw_menu(int sel) {
     (void)sel; static int mtop[3] = {0, 0, 0};
-    const char *lab[3], *val[3]; int dim[3] = {0};
+    const char *lab[4], *val[4]; int dim[4] = {0};
     for (int i = 0; i < TAB_N[tab]; i++) { lab[i] = TAB_ROWS[tab][i]; val[i] = ""; }
     int bottom = 0; list_ha = "Open"; list_hb = "Close";
     list_f1 = tab == 2 ? "Changes the boot files" : NULL; list_f2 = NULL;
@@ -1322,7 +1467,7 @@ static void draw_dtb(void) {
 
 static void draw(int sel) {
     list_moving = 0;
-    if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else if (page == P_BT) draw_bt(btsel); else if (page == P_KCONF) draw_kconf(); else if (page == P_KDL) draw_kdl(); else draw_screen();
+    if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else if (page == P_BT) draw_bt(btsel); else if (page == P_KCONF) draw_kconf(); else if (page == P_KDL) draw_kdl(); else if (page == P_STARTUP) draw_startup(); else draw_screen();
     SDL_RenderPresent(R);
 }
 
@@ -1371,6 +1516,13 @@ int main(int argc, char **argv) {
     if (pg && !strcmp(pg, "screen")) page = P_SCREEN;
     if (getenv("TOOLBOX_SAVELIGHT")) { ledcombo = atoi(getenv("TOOLBOX_SAVELIGHT")); light_save(); page = P_LEDCOLOR; ledval = 1; }   /* prova senza console */
     if (pg && !strcmp(pg, "about")) page = P_ABOUT;
+    if (pg && !strcmp(pg, "startup")) {   /* prove: TOOLBOX_SUB=restore|boot, TOOLBOX_SELECT=riga, TOOLBOX_STMSG=1 (spiegazione), TOOLBOX_APROG; i dati: ZYPEROS_LAUNCH=file USERDATA_PATH=cartella */
+        const char *sb = getenv("TOOLBOX_SUB"); stsub = !sb ? 0 : !strcmp(sb, "restore") ? 1 : !strcmp(sb, "boot") ? 2 : 0;
+        page = P_STARTUP; stsel = getenv("TOOLBOX_SELECT") ? atoi(getenv("TOOLBOX_SELECT")) : 0; st_refresh();
+        if (stsub == 1) { if (stc.restore[0]) st_plan(); else stsub = 0; }
+        if (getenv("TOOLBOX_STMSG")) st_say(strows[stsel].w1, strows[stsel].w2);
+        if (getenv("TOOLBOX_APROG")) aprog = atoi(getenv("TOOLBOX_APROG"));
+    }
     if (pg && !strcmp(pg, "bt")) { page = P_BT; bt_refresh(); while (bt_chk != 2) SDL_Delay(5); bt_check_poll(); if (getenv("TOOLBOX_INST")) { bt_payload = 1; bt_present = 1;  bt_inst = atoi(getenv("TOOLBOX_INST")); if (bt_inst) bt_svc = 1; } if (getenv("TOOLBOX_KERN")) { bt_kern = atoi(getenv("TOOLBOX_KERN")); } if (getenv("TOOLBOX_SELECT")) btsel = atoi(getenv("TOOLBOX_SELECT")); }
     if (pg && !strcmp(pg, "audio")) page = P_AUDIO;
     if (pg && !strcmp(pg, "menu") && getenv("TOOLBOX_TAB")) { tab = atoi(getenv("TOOLBOX_TAB")); tsel[tab] = getenv("TOOLBOX_SUBSEL") ? atoi(getenv("TOOLBOX_SUBSEL")) : 0; }
@@ -1394,7 +1546,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     Uint32 bdown = 0;   /* B tenuto premuto nella prova dei tasti: 1,2 s per uscire (B e' anche un tasto da provare) */
-    typedef struct { int bt, ovl, page, sel, pattern, hat, ledval, curcand, dtbsel, bprog, pressed[32], axis[8]; char last[64]; } Snap;
+    typedef struct { int bt, st, ovl, page, sel, pattern, hat, ledval, curcand, dtbsel, bprog, pressed[32], axis[8]; char last[64]; } Snap;
     Uint32 adown = 0;   /* A tenuto per confermare un cambio che non corrisponde alla console */
     int escblock = 0;   /* dopo la chiusura col B tenuto, il B ancora giu non deve chiudere anche il programma */
     Snap prev, now;
@@ -1404,9 +1556,16 @@ int main(int argc, char **argv) {
         { static char lm[120]; static Uint32 lt;   /* i messaggi spariscono da soli e tornano i tasti A e B */
           if (strcmp(lm, bt_msg)) { snprintf(lm, sizeof lm, "%s", bt_msg); lt = SDL_GetTicks(); }
           else if (bt_msg[0] && page == P_BT && !bt_busy && !btplay && SDL_GetTicks() - lt > 3500) { bt_msg[0] = 0; lm[0] = 0; btver++; } }
-        aprog = adown ? (int)((SDL_GetTicks() - adown) * 100 / 3000) : 0;
+        { static char lm2[160]; static Uint32 lt2;
+          if (strcmp(lm2, st_msg)) { snprintf(lm2, sizeof lm2, "%s", st_msg); lt2 = SDL_GetTicks(); }
+          else if (st_msg[0] && page == P_STARTUP && SDL_GetTicks() - lt2 > 3500) { st_msg[0] = 0; lm2[0] = 0; btver++; } }
+        int holdms = page == P_STARTUP ? 3500 : 3000;   /* Startup: A tenuto 3,5 s per Restore */
+        aprog = adown ? (int)((SDL_GetTicks() - adown) * 100 / holdms) : 0;
         if (aprog > 100) aprog = 100;
-        if (adown && SDL_GetTicks() - adown > 3000) { adown = 0; aprog = 0; if (page == P_KCONF) { drv_start(kmode); } else if (page == P_KDL) { sync(); if (system("reboot")) {} } else { apply_choice(); confirm_mode = 3; } got = 0; }
+        if (adown && SDL_GetTicks() - adown > (Uint32)holdms) { adown = 0; aprog = 0; if (page == P_KCONF) { drv_start(kmode); } else if (page == P_KDL) { sync(); if (system("reboot")) {} } else if (page == P_STARTUP) {   /* Restore: copia di sicurezza, sostituzione e sh -n li fa startup.sh */
+            char out[300], arg[400], *nl; snprintf(arg, sizeof arg, "restore '%s'", stp.file); int rc = st_run(arg, out, sizeof out);
+            if ((nl = strchr(out, '\n'))) *nl = 0; stsub = 0; st_refresh();
+            if (rc == 0) st_say("Restored.", "The file it replaced is saved as a copy."); else st_say("Restore stopped. Nothing changed.", out); } else { apply_choice(); confirm_mode = 3; } got = 0; }
         bprog = bdown ? (int)((SDL_GetTicks() - bdown) * 100 / 1200) : 0;
         if (bprog > 100) bprog = 100;
         if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
@@ -1416,7 +1575,7 @@ int main(int argc, char **argv) {
         if (!got) {
             memset(&now, 0, sizeof now);
             now.page = page; now.sel = sel; now.pattern = pattern + 1000 * tsel[tab] + 100000 * tab; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
-            now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
+            now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last); now.st = stsel + 16 * stsel2 + 256 * stsub;
             if (memcmp(&now, &prev, sizeof now)) { prev = now; draw(sel); }
             continue;
         }
@@ -1529,6 +1688,31 @@ int main(int argc, char **argv) {
                 if (k == SDLK_UP) audiosel = (audiosel + 3) % 4;
                 if (k == SDLK_DOWN) audiosel = (audiosel + 1) % 4;
                 if (k == SDLK_RETURN && !e.key.repeat && adev) { amode = amode == audiosel + 1 ? 0 : audiosel + 1; at = 0; }
+            } else if (page == P_STARTUP) {
+                st_build();
+                if (stsub == 0) {
+                    if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 2; st_msg[0] = 0; }
+                    if (k == SDLK_UP) { stsel = (stsel + stn - 1) % stn; st_msg[0] = 0; btver++; }
+                    if (k == SDLK_DOWN) { stsel = (stsel + 1) % stn; st_msg[0] = 0; btver++; }
+                    if (k == SDLK_RETURN && !e.key.repeat) {
+                        StRow *r = &strows[stsel];
+                        if (stsel == stn - 3) {
+                            if (!stc.fixable) st_say(stc.hook == ST_BROKEN || stc.bt == ST_BROKEN ? "Nothing to repair here." : "Nothing to repair.", stc.hook == ST_BROKEN || stc.bt == ST_BROKEN ? "A line that is not ours stays as it is." : "All the lines are in place.");
+                            else { char out[300], *nl; int rc = st_run("repair", out, sizeof out); if ((nl = strchr(out, '\n'))) *nl = 0; st_refresh();
+                                   if (rc == 0) st_say("Repaired.", "Only the missing lines were put back."); else st_say("Repair stopped. Nothing changed.", out); }
+                        }
+                        else if (stsel == stn - 2) { if (r->dim) st_say("There is no valid copy to restore.", "Copies appear when launch.sh changes."); else { st_plan(); if (stp.file[0]) { stsub = 1; st_msg[0] = 0; adown = 0; btver++; } else st_say("This copy is not valid any more.", "Nothing was changed."); } }
+                        else if (stsel == stn - 1) { stsub = 2; stsel2 = 0; st_msg[0] = 0; btver++; }
+                        else st_say(r->w1, r->w2);
+                    }
+                } else if (stsub == 1) {
+                    if (k == SDLK_ESCAPE) { stsub = 0; adown = 0; aprog = 0; btver++; }
+                    else if (k == SDLK_RETURN && !e.key.repeat) adown = SDL_GetTicks();
+                } else {
+                    if (k == SDLK_ESCAPE) { stsub = 0; btver++; }
+                    if (k == SDLK_UP) { stsel2 = (stsel2 + st_n2 - 1) % st_n2; btver++; }
+                    if (k == SDLK_DOWN) { stsel2 = (stsel2 + 1) % st_n2; btver++; }
+                }
             } else if (page == P_ABOUT) {
                 if (k == SDLK_ESCAPE) { page = P_MENU; sel = 4; }
                 if (k == SDLK_RETURN && !e.key.repeat) { iconstyle = (iconstyle + 1) % 3; icon_apply(); }
@@ -1572,6 +1756,7 @@ int main(int argc, char **argv) {
                     int r = tsel[tab];
                     if (tab == 0 && r == 0) { ledmsg[0] = 0; light_load(); if (!ledcombo) { page = P_LEDASK; sel = 0; } else if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); } else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; } }
                     else if (tab == 0 && r == 1) { page = P_BT; btsel = 0; bt_msg[0] = 0; bt_known = 0; bt_refresh(); }
+                    else if (tab == 0 && r == 2) { page = P_STARTUP; stsub = 0; stsel = 0; st_msg[0] = 0; st_refresh(); }
                     else if (tab == 0) page = P_ABOUT;
                     else if (tab == 1 && r == 0) { page = P_AUDIO; audiosel = 0; audio_open(); }
                     else if (tab == 1 && r == 1) { page = P_SCREEN; pattern = 0; screen_t0 = SDL_GetTicks(); }
@@ -1584,7 +1769,7 @@ int main(int argc, char **argv) {
         } while (SDL_PollEvent(&e));   /* tutti gli eventi in coda, poi un solo disegno, e solo se qualcosa si vede cambiato */
         memset(&now, 0, sizeof now);
         now.page = page; now.sel = sel; now.pattern = pattern + 1000 * tsel[tab] + 100000 * tab; now.hat = hat; now.ledval = ledval; now.curcand = curcand; now.dtbsel = dtbsel; now.bprog = bprog / 4 + aprog * 100 / 4 + confirm_mode * 1000 + amode * 100000 + audiosel * 10000000 + iconstyle * 100000000; now.ovl = screen_hint_on();
-        now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last);
+        now.bt = btsel + 10 * btver; memcpy(now.pressed, pressed, sizeof pressed); memcpy(now.axis, axis_val, sizeof axis_dir); snprintf(now.last, sizeof now.last, "%s", last); now.st = stsel + 16 * stsel2 + 256 * stsub;
         if (memcmp(&now, &prev, sizeof now)) { prev = now; draw(sel); }
     }
 quit:
