@@ -19,11 +19,11 @@ La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scur
 |---|---|
 | **LED** | Trova la luce e prova rosso, blu o entrambi. Alla fine il controllo torna al sistema. Il colore della tua luce (verde o blu) si salva, cosi' *LED Lights > Color* di ZyperOS lo mostra giusto. |
 | **Audio test** | Toni morbidi a sinistra, a destra, su entrambi gli altoparlanti, e una scala di frequenze. Volume basso, senza stressare le casse. |
-| **Screen test** | Tinte unite, sfumatura, barre colorate, griglia e scacchiera a un pixel. |
+| **Screen test** | Tinte unite, sfumatura, barre colorate, griglia e scacchiera a un pixel. Possono cambiare da sole, in ordine o a caso (X), ogni 0,5, 1, 2, 5, 15 o 30 secondi (Su/Giù). |
 | **Buttons test** | Croce, A/B/X/Y, spalle, FN, Select/Start e i due stick con i loro valori. Tieni premuto B per uscire. |
 | **Change panel / board** | Elenca gli schermi e le board che le tue impostazioni di avvio possono usare (R36S V21 e V30/V22, R36XX, motore, RGB20S, R46H e i cloni). Le scelte che non corrispondono alla tua console sono in grigio. |
 | **Bluetooth** | Installa un driver Bluetooth per il chip USB (Realtek RTL8723BU), collega una cuffia e ne imposta la qualita' del suono (SBC, AAC, LDAC se la cuffia lo supporta). I tasti volume comandano la cuffia, anche dentro i port. |
-| **Battery** | Carica, stato, tensione, corrente e potenza, un grafico della tensione dell'ultima ora e un interruttore che registra la batteria ogni minuto anche a Toolbox chiusa (lo stesso registro di Pulso 36; il CSV non viene mai cancellato). |
+| **Battery** | Carica, stato, tensione, corrente e potenza, un grafico di tensione o carica (1 ora, 12 ore, 24 ore o dall'ultima carica completa; i buchi in cui la console era spenta sono tratteggiati) e un interruttore che registra la batteria ogni minuto anche a Toolbox chiusa (lo stesso registro di Pulso 36; il CSV non viene mai cancellato). |
 | **Autostart** | Cosa parte con la console: gli script di avvio, l'avvio del Bluetooth, `launch.sh`. Puo' ripararli e rimettere l'ultima copia che funzionava (sempre con una copia di sicurezza prima). |
 | **Services** | Cosa sta girando ora, con un pallino verde o rosso: Bluetooth audio, Battery log e i servizi nativi di ZyperOS (Wi-Fi, watchdog, cambio cuffie, memoria compressa). Tieni premuto A per riavviare i nostri. |
 | **About** | Autore, versione e stile dell'icona nello scaffale (cartone, grigia o accent). Tieni premuto X per un **Device report**: un file di testo in `toolbox/report/` con modello, kernel, schermo, chip Wi-Fi e Bluetooth e altro, senza password, nomi Wi-Fi, indirizzi MAC/IP o numeri di serie, da mandare a chi ti aiuta con una console che non conosce. Non viene inviato niente da solo. |
@@ -60,7 +60,7 @@ Toolbox modifica solo le righe `zy_*` di `r36s-boot.txt` nella partizione di boo
 
 **Dallo R36S Store** (consigliato): apri lo store sulla console e installa *Toolbox*.
 
-**A mano:** scarica `toolbox-1.3.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.3.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
+**A mano:** scarica `toolbox-1.4.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.4.0), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
 
 Solo ZyperOS: altrove il launcher dice solo "Toolbox needs ZyperOS". Fatto e provato su una R36S; sugli altri dispositivi ZyperOS dovrebbe funzionare ma non e' stato provato.
 
@@ -98,7 +98,7 @@ Il driver Bluetooth include BlueZ, bluealsa (con fdk-aac e LDAC) e un `portkeys`
 
 ## Link
 
-- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.3.0>
+- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.4.0>
 - R36S Store: <https://github.com/JostenSyon/r36s-store>
 
 ## Licenza
