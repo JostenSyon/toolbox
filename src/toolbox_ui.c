@@ -1294,9 +1294,9 @@ static void draw_startup(void) {
     list_keep = 0; list_warn = 0; list_f1 = list_f2 = NULL;
 }
 /* ---- Services: cosa gira ORA. Legge con services.sh check ogni ~2,5 s mentre la pagina e' aperta, in un thread (il disegno non aspetta mai).
- * TOOLBOX_PAGE=services TOOLBOX_SERVICES=ok|stale|off|nothing mostra dati simulati (solo per le immagini di prova). ---- */
+ * TOOLBOX_PAGE=services TOOLBOX_SERVICES=ok|boot|stale|off|nothing mostra dati simulati (solo per le immagini di prova). ---- */
 enum { SV_NONE, SV_GREEN, SV_RED, SV_GREY };
-enum { B_NONE, B_RUN, B_PARTIAL, B_STOP }; enum { R_NONE, R_OFF, R_RUN, R_STUCK, R_DEAD };
+enum { B_NONE, B_RUN, B_PARTIAL, B_STOP }; enum { R_NONE, R_OFF, R_RUN, R_STUCK, R_DEAD, R_BOOT };
 typedef struct { char lab[32], val[28], w1[80], w2[80]; int dot, dim, our, act; } SvRow;   /* our: 1 = Bluetooth audio, 2 = Battery log; act: Hold A riavvia */
 static struct { int known, bt, btwant, reg, regage, sys[5]; } svs;
 static int svsel = 0, svfake = 0, sv_gen = 0, sv_jobgen = 0, sv_pend = 0; static Uint32 sv_quiet = 0;   /* gen: un riavvio rende vecchi i controlli gia' partiti; pend: riavvio in coda dietro a un controllo; quiet: ~5 s dopo il riavvio niente rosso */
@@ -1322,7 +1322,7 @@ static void sv_parse(const char *t) {
     for (const char *q = t; *q; ) { size_t k = strcspn(q, "\n"); snprintf(ln, sizeof ln, "%.*s", (int)k, q); q += k + (q[k] ? 1 : 0);
         if (!strcmp(ln, "bt=running")) bt = B_RUN; else if (!strcmp(ln, "bt=partial")) bt = B_PARTIAL; else if (!strcmp(ln, "bt=stopped")) bt = B_STOP;
         if (!strcmp(ln, "btwant=1")) svs.btwant = 1;
-        if (!strcmp(ln, "reg=running")) reg = R_RUN; else if (!strcmp(ln, "reg=stuck")) reg = R_STUCK; else if (!strcmp(ln, "reg=dead")) reg = R_DEAD; else if (!strcmp(ln, "reg=off")) reg = R_OFF;
+        if (!strcmp(ln, "reg=running")) reg = R_RUN; else if (!strcmp(ln, "reg=stuck")) reg = R_STUCK; else if (!strcmp(ln, "reg=dead")) reg = R_DEAD; else if (!strcmp(ln, "reg=off")) reg = R_OFF; else if (!strcmp(ln, "reg=booting")) reg = R_BOOT;
         if (!strncmp(ln, "regage=", 7)) svs.regage = atoi(ln + 7);
         static const char *SK[5] = {"sys_wpa_supplicant=1", "sys_hwdog=1", "sys_jackswitch=1", "sys_zram=1", "sys_dropbear=1"};
         for (int i = 0; i < 5; i++) if (!strcmp(ln, SK[i])) svs.sys[i] = 1; }
@@ -1347,6 +1347,7 @@ static void sv_build(void) {   /* righe nostre, poi i servizi nativi di ZyperOS 
         if (svs.reg == R_NONE) sv_add("Battery log", "Not installed", SV_GREY, 0, 2, 0, "Written by Pulso 36, which is not set up.", "Turn it on in Pulso 36.");
         else if (svs.reg == R_OFF) sv_add("Battery log", "Off", SV_GREY, 0, 2, 0, "Switched off in Pulso 36.", "Turn it on there.");
         else if (svs.reg == R_RUN) { snprintf(l1, sizeof l1, "Written by Pulso 36. Last line %s ago.", a); sv_add("Battery log", "Running", SV_GREEN, 0, 2, 1, l1, "Expected every minute."); }
+        else if (svs.reg == R_BOOT) sv_add("Battery log", "Starting", SV_GREY, 0, 2, 1, "Just started, the first line comes in a minute.", "Expected every minute.");
         else if (svs.reg == R_STUCK) { snprintf(l1, sizeof l1, "Wrote its last line %s ago.", a); sv_add("Battery log", "Stuck", SV_RED, 0, 2, 1, l1, "Expected every minute."); }
         else sv_add("Battery log", "Stuck", SV_RED, 0, 2, 1, "It should run but the process is gone.", "Pulso 36 turned it on.");
     }
@@ -1388,7 +1389,7 @@ static void draw_services(void) {
 }
 static void sv_fake(const char *m) {   /* dati simulati per le immagini di prova */
     memset(&svs, 0, sizeof svs); svfake = 1; svs.known = 1; svs.bt = B_RUN; svs.reg = R_RUN; svs.regage = 41; for (int i = 0; i < 5; i++) svs.sys[i] = 1;
-    if (!strcmp(m, "stale")) { svs.reg = R_STUCK; svs.regage = 420; } else if (!strcmp(m, "off")) { svs.bt = B_STOP; } else if (!strcmp(m, "nothing")) { svs.bt = B_NONE; svs.reg = R_NONE; }
+    if (!strcmp(m, "boot")) { svs.reg = R_BOOT; svs.regage = 99999; } else if (!strcmp(m, "stale")) { svs.reg = R_STUCK; svs.regage = 420; } else if (!strcmp(m, "off")) { svs.bt = B_STOP; } else if (!strcmp(m, "nothing")) { svs.bt = B_NONE; svs.reg = R_NONE; }
 }
 /* ---- Battery: versione semplice di Pulso 36. Legge con battery.sh (now ogni ~3 s, graph ogni ~10 s nel grafico) in un thread: il disegno non aspetta mai.
  * TOOLBOX_PAGE=battery TOOLBOX_BATTERY=ok|charging|nolog|off|notemp mostra dati simulati (solo per le immagini di prova). ---- */

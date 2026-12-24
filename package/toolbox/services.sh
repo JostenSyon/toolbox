@@ -30,7 +30,9 @@ case "$1" in
       if sh "$UD/pulso36-registro-sd" status > /dev/null 2>&1; then
         dir=$(sed -n 's/^DIR=//p' "$UD/registro.conf" | tail -1); f=$(ls -t "$dir"/registro-*.csv 2> /dev/null | head -1)
         if [ -n "$f" ]; then m=$(mtime "$f"); if [ -n "$m" ]; then age=$(( $(now) - m )); [ "$age" -lt 0 ] && age=0; else age=99999; fi; else age=99999; fi
-        echo "regage=$age"; [ "$age" -le 90 ] && echo "reg=running" || echo "reg=stuck"
+        # primer minuto: el registro escribe su primera linea a los 60 s; sesion.txt (la escribe al arrancar) dice cuando empezo
+        boot=0; ses=$(mtime "$dir/sesion.txt"); [ -n "$ses" ] && [ "$(( $(now) - ses ))" -ge 0 ] && [ "$(( $(now) - ses ))" -lt 150 ] && boot=1
+        echo "regage=$age"; if [ "$age" -le 90 ]; then echo "reg=running"; elif [ "$boot" = 1 ] && [ "$(sed -n 1p "$dir/sesion.txt" 2> /dev/null)" = encendida ]; then echo "reg=booting"; else echo "reg=stuck"; fi
       elif [ "$want" = 1 ]; then echo "reg=dead"; else echo "reg=off"; fi
     fi
     # servicios nativos de ZyperOS (los comprobo la sesion principal en la consola)
