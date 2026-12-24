@@ -1396,8 +1396,8 @@ static void sv_fake(const char *m) {   /* dati simulati per le immagini di prova
 static int batsel = 0, batask = 0, batgraph = 0, batgrpct = 0, batfake = 0; static char bat_msg[160] = "";
 static struct { int known, none, charge, mv, ma, temp, charger, log, pts; char status[24]; } bw;   /* temp: decimi di grado, -1000 = non c'e'; log: 0 non installato, 1 gira, 2 spento */
 #define BG_MAX 240
-static int bg_age[BG_MAX], bg_mv[BG_MAX], bg_pct[BG_MAX], bg_n = 0, bg_span = 3600, bg_found = 0, batrange = 0;   /* batrange: 0 1 h, 1 12 h, 2 24 h, 3 desde la ultima carga completa */
-static const char *BG_ARG[4] = {"1h", "12h", "24h", "full"};
+static int bg_age[BG_MAX], bg_mv[BG_MAX], bg_pct[BG_MAX], bg_n = 0, bg_span = 3600, bg_found = 0, bg_vlo = 0, bg_vhi = 0, batrange = 0;   /* batrange: 0 1 h, 1 6 h, 2 12 h, 3 24 h, 4 desde la ultima carga completa */
+static const char *BG_ARG[5] = {"1h", "6h", "12h", "24h", "full"};
 typedef struct { char lab[24], val[28], w1[80], w2[80]; int dot, dim, act; } BatRow;
 static BatRow batrows[8]; static int batn = 0;
 static char bw_gcmd[24]; static int bw_grange = 0;
@@ -1420,9 +1420,9 @@ static void bw_parse(const char *t) {
     bw.known = 1; btver++;
 }
 static void bg_parse(const char *t) {
-    bg_n = 0; bg_span = 3600; bg_found = 0;
+    bg_n = 0; bg_span = 3600; bg_found = 0; bg_vlo = bg_vhi = 0;
     for (const char *q = t; *q && bg_n < BG_MAX; ) { size_t k = strcspn(q, "\n"); char ln[80]; snprintf(ln, sizeof ln, "%.*s", (int)k, q); q += k + (q[k] ? 1 : 0);
-        int a, v, p; if (!strncmp(ln, "span=", 5)) sscanf(ln + 5, "%d,%d", &bg_span, &bg_found); else if (sscanf(ln, "%d,%d,%d", &a, &v, &p) == 3) { bg_age[bg_n] = a; bg_mv[bg_n] = v; bg_pct[bg_n++] = p; } }
+        int a, v, p; if (!strncmp(ln, "span=", 5)) sscanf(ln + 5, "%d,%d,%d,%d", &bg_span, &bg_found, &bg_vlo, &bg_vhi); else if (sscanf(ln, "%d,%d,%d", &a, &v, &p) == 3) { bg_age[bg_n] = a; bg_mv[bg_n] = v; bg_pct[bg_n++] = p; } }
     btver++;
 }
 static void bw_poll(void) {
@@ -1462,12 +1462,12 @@ static void bat_build(void) {   /* Charge, Status, Voltage, Current, Power, Temp
 }
 static void bat_fake_graph(void) {   /* datos simulados del grafico para cada rango */
     int chg = bw.charge > 60 && !strcmp(bw.status, "Charging"), n = batrange == 0 ? 60 : 120; bg_n = 0; bg_found = 1;
-    bg_span = batrange == 0 ? 3600 : batrange == 1 ? 43200 : batrange == 2 ? 86400 : 105664 / 3 * 1;
+    bg_span = batrange == 0 ? 3600 : batrange == 1 ? 21600 : batrange == 2 ? 43200 : batrange == 3 ? 86400 : 105664 / 3 * 1;
     for (int i = 0; i < n && bg_n < BG_MAX; i++) {
-        int age = bg_span / n * (n - 1 - i); if (batrange >= 1 && i > n * 55 / 100 && i < n * 60 / 100) continue;   /* un buco (consola apagada) */
+        int age = bg_span / n * (n - 1 - i); if (getenv("TOOLBOX_PARTIAL") && age > atoi(getenv("TOOLBOX_PARTIAL")) * 3600) continue; if (batrange >= 1 && i > n * 55 / 100 && i < n * 60 / 100) continue;   /* un buco (consola apagada) */
         int pct = batrange == 0 ? (chg ? 40 + i * 32 / 59 : 62 - i * 16 / 59) : 100 - (n - 1 - (n - 1 - i)) * 78 / n + (i * 7 % 5);
         if (pct > 100) pct = 100; if (pct < 8) pct = 8;
-        bg_age[bg_n] = age; bg_pct[bg_n] = pct; bg_mv[bg_n++] = 3300 + pct * 8 + (i * 11 % 7) * 3 - (batrange ? 0 : 0);
+        bg_vlo = 3300; bg_vhi = 4100; bg_age[bg_n] = age; bg_pct[bg_n] = pct; bg_mv[bg_n++] = 3300 + pct * 8 + (i * 11 % 7) * 3 - (batrange ? 0 : 0);
     }
 }
 static void bat_fake(const char *m) {   /* dati simulati per le immagini di prova */
@@ -1476,7 +1476,7 @@ static void bat_fake(const char *m) {   /* dati simulati per le immagini di prov
     if (chg) { bw.charge = 69; bw.mv = 3966; bw.ma = 1023; bw.temp = 346; snprintf(bw.status, sizeof bw.status, "Charging"); bw.charger = 1; }
     if (!strcmp(m, "notemp")) bw.temp = -1000; if (nolog) bw.log = 0; if (off) bw.log = 2;
     bg_n = 0; if (!nolog) for (int i = 0; i < 60; i++) { bg_age[bg_n] = (59 - i) * 60; bg_mv[bg_n] = chg ? 3700 + i * 5 + (i * 7 % 5) * 4 : 3720 - i * 4 - (i * 11 % 7) * 3; bg_pct[bg_n++] = chg ? 40 + i * 32 / 59 : 62 - i * 16 / 59; }
-    bw.pts = bg_n; if (getenv("TOOLBOX_RANGE")) batrange = atoi(getenv("TOOLBOX_RANGE")) % 4; if (batrange) bat_fake_graph();
+    bw.pts = bg_n; if (getenv("TOOLBOX_RANGE")) batrange = atoi(getenv("TOOLBOX_RANGE")) % 5; if (batrange) bat_fake_graph();
 }
 static void draw_battery_ask(void) {
     panel("Battery log");
@@ -1498,26 +1498,37 @@ static void draw_battery_ask(void) {
 static void draw_battery_graph(void) {
     panel("Battery graph");
     int px = 15, pw = 610, cx = px + pw / 2; int x0 = 100, x1 = px + pw - 36, y0 = 136, y1 = 346;   /* el grafico ocupa casi todo el panel */
-    static const char *RL[4] = {"last hour", "last 12 hours", "last 24 hours", "since the last full charge"};
+    static const char *RL[5] = {"last hour", "last 6 hours", "last 12 hours", "last 24 hours", "since the last full charge"};
     if (bg_n < 2) { text(F_MENU, bg_n || bw.pts ? "Loading..." : "No data yet.", cx, 200, C_TEXT, 1); text(F_SMALL, bg_n || bw.pts ? "" : "Turn on the log first.", cx, 240, C_SUB, 1); }
     else {
         const int *d = batgrpct ? bg_pct : bg_mv; int n = bg_n, mn = d[0], mx = d[0];
         for (int k = 1; k < n; k++) { if (d[k] < mn) mn = d[k]; if (d[k] > mx) mx = d[k]; }
-        if (batgrpct) { mn = mn / 5 * 5; mx = (mx + 4) / 5 * 5; } else { mn = mn / 10 * 10; mx = (mx + 9) / 10 * 10; }
-        if (mx == mn) mx = mn + 1;
+        mn = 0; mx = 100;   /* escala fija (siempre la misma): 0-100 % */
+        if (!batgrpct) {   /* tension: del minimo al maximo de TODO el registro (lo da battery.sh), mas una tolerancia de 50 mV; asi la escala no cambia con el rango elegido */
+            int lo = bg_vlo > 0 ? bg_vlo : 3300, hi = bg_vhi > 0 ? bg_vhi : 4200;
+            lo = (lo - 50) / 50 * 50; hi = (hi + 50 + 49) / 50 * 50;
+            if (lo < 3000) lo = 3000; if (hi > 4400) hi = 4400;   /* limites reales de una bateria de litio de estas consolas: 3,0 V minimo absoluto, 4,4 V (alta tension) maximo */
+            if (hi - lo < 500) { int c = (hi + lo) / 2; lo = (c - 250) / 50 * 50; hi = lo + 500; }   /* registro recien empezado: no se estira de mas */
+            mn = lo; mx = hi; }
         int eff = bg_span, oldest = bg_age[0];
         (void)oldest;   /* el eje es el rango elegido (1 h, 12 h...): lo que falta a la izquierda es tiempo sin registro */
         { char ti[100], so[32] = ""; if (eff < bg_span) { if (eff < 7200) snprintf(so, sizeof so, " (%d min so far)", eff / 60); else snprintf(so, sizeof so, " (%d h so far)", eff / 3600); }
-          snprintf(ti, sizeof ti, "%s, %s%s", batgrpct ? "Charge" : "Voltage", batrange == 3 && !bg_found ? "last 3 days (no full charge)" : RL[batrange], so); text(F_SMALL, ti, cx, 110, C_SUB, 1); }
+          snprintf(ti, sizeof ti, "%s, %s%s", batgrpct ? "Charge" : "Voltage", batrange == 4 && !bg_found ? "last 3 days (no full charge)" : RL[batrange], so); text(F_SMALL, ti, cx, 110, C_SUB, 1); }
         SDL_SetRenderDrawColor(R, C_LINE.r, C_LINE.g, C_LINE.b, 255);
         for (int g = 0; g < 3; g++) { SDL_Rect l = {x0, y0 + (y1 - y0) * g / 2, x1 - x0, 1}; SDL_RenderFillRect(R, &l); }
         char t[24];
-        if (batgrpct) { snprintf(t, sizeof t, "%d%%", mx); text(F_TINY, t, x0 - 10, y0, C_SUB, 2); snprintf(t, sizeof t, "%d%%", mn); text(F_TINY, t, x0 - 10, y1, C_SUB, 2); }
-        else { snprintf(t, sizeof t, "%d.%03d V", mx / 1000, mx % 1000); text(F_TINY, t, x0 - 10, y0, C_SUB, 2); snprintf(t, sizeof t, "%d.%03d V", mn / 1000, mn % 1000); text(F_TINY, t, x0 - 10, y1, C_SUB, 2); }
+        if (batgrpct) { snprintf(t, sizeof t, "%d%%", mx); text(F_TINY, t, x0 - 10, y0, C_SUB, 2); snprintf(t, sizeof t, "%d%%", mn); text(F_TINY, t, x0 - 10, y1, C_SUB, 2); snprintf(t, sizeof t, "%d%%", (mx + mn) / 2); text(F_TINY, t, x0 - 10, (y0 + y1) / 2, C_SUB, 2); }
+        else { snprintf(t, sizeof t, "%d.%03d V", mx / 1000, mx % 1000); text(F_TINY, t, x0 - 10, y0, C_SUB, 2); snprintf(t, sizeof t, "%d.%03d V", mn / 1000, mn % 1000); text(F_TINY, t, x0 - 10, y1, C_SUB, 2); snprintf(t, sizeof t, "%d.%03d V", (mx + mn) / 2000, (mx + mn) / 2 % 1000); text(F_TINY, t, x0 - 10, (y0 + y1) / 2, C_SUB, 2); }
         SDL_SetRenderDrawColor(R, C_TEXT.r, C_TEXT.g, C_TEXT.b, 255);
+        { int a0 = bg_age[0] > eff ? eff : bg_age[0], fx0 = x1 - (x1 - x0) * a0 / eff, dv0 = d[0] < mn ? mn : d[0] > mx ? mx : d[0], fy0 = y1 - (y1 - y0) * (dv0 - mn) / (mx - mn);
+          if (fx0 - x0 > 24) {   /* el registro empieza despues del inicio del eje: tramo a rayas (sin datos), como cuando la consola estuvo apagada */
+              SDL_SetRenderDrawColor(R, C_SUB.r, C_SUB.g, C_SUB.b, 255);
+              for (int q = x0; q < fx0; q += 12) { int q2 = q + 6 < fx0 ? q + 6 : fx0; SDL_RenderDrawLine(R, q, fy0, q2, fy0); SDL_RenderDrawLine(R, q, fy0 + 1, q2, fy0 + 1); }
+              if (fx0 - x0 > 90) text(F_TINY, "no data", (x0 + fx0) / 2, fy0 - 14, C_SUB, 1);
+              SDL_SetRenderDrawColor(R, C_TEXT.r, C_TEXT.g, C_TEXT.b, 255); } }
         int lx = 0, ly = 0;
         for (int k = 0; k < n; k++) {   /* l'asse x e' il tempo: i buchi (console spenta) si vedono */
-            int a = bg_age[k] > eff ? eff : bg_age[k], x = x1 - (x1 - x0) * a / eff, y = y1 - (y1 - y0) * (d[k] - mn) / (mx - mn);
+            int a = bg_age[k] > eff ? eff : bg_age[k], x = x1 - (x1 - x0) * a / eff, dv = d[k] < mn ? mn : d[k] > mx ? mx : d[k], y = y1 - (y1 - y0) * (dv - mn) / (mx - mn);
             int gap = k && bg_age[k - 1] - bg_age[k] > ((eff / 120 < 60 ? 60 : eff / 120) * 3 > 300 ? (eff / 120 < 60 ? 60 : eff / 120) * 3 : 300);   /* consola apagada: no se une */
             if (k && gap) {   /* consola apagada: linea a rayas entre los dos puntos */
                 SDL_SetRenderDrawColor(R, C_TEXT.r, C_TEXT.g, C_TEXT.b, 255);
@@ -1529,7 +1540,7 @@ static void draw_battery_graph(void) {
             lx = x; ly = y;
         }
         rrect(lx - 5, ly - 5, 10, 10, 5, C_PILL, 255);
-        { char ax[24]; if (eff < 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff < 7200 && eff % 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff % 3600 == 0 || eff >= 86400 * 2) snprintf(ax, sizeof ax, "-%d h", eff / 3600); else snprintf(ax, sizeof ax, "-%d h %02d min", eff / 3600, eff % 3600 / 60); if (batrange == 3 && bg_found) { char b2[40]; snprintf(b2, sizeof b2, "%s (full)", ax); snprintf(ax, sizeof ax, "%s", b2); } text(F_TINY, ax, x0, y1 + 22, C_SUB, 1); text(F_TINY, "now", x1, y1 + 22, C_SUB, 1); }
+        { char ax[24]; if (eff < 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff < 7200 && eff % 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff % 3600 == 0 || eff >= 86400 * 2) snprintf(ax, sizeof ax, "-%d h", eff / 3600); else snprintf(ax, sizeof ax, "-%d h %02d min", eff / 3600, eff % 3600 / 60); if (batrange == 4 && bg_found) { char b2[40]; snprintf(b2, sizeof b2, "%s (full)", ax); snprintf(ax, sizeof ax, "%s", b2); } text(F_TINY, ax, x0, y1 + 22, C_SUB, 1); text(F_TINY, "now", x1, y1 + 22, C_SUB, 1); }
     }
     int fy = foot_cy(); int fx = px + 90;
     hint(&fx, fy, "< >", "Time range"); if (bg_n >= 2) hint(&fx, fy, "A", batgrpct ? "Show voltage" : "Show charge"); hint(&fx, fy, "B", "Back");
@@ -1865,10 +1876,17 @@ int main(int argc, char **argv) {
             {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 4}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 5}, {SDL_CONTROLLER_BUTTON_BACK, 8}, {SDL_CONTROLLER_BUTTON_START, 9},
             {SDL_CONTROLLER_BUTTON_GUIDE, 10}, {SDL_CONTROLLER_BUTTON_LEFTSTICK, 11}, {SDL_CONTROLLER_BUTTON_RIGHTSTICK, 12},
             {SDL_CONTROLLER_BUTTON_DPAD_UP, 13}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, 14}, {SDL_CONTROLLER_BUTTON_DPAD_LEFT, 15}, {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 16}};
-        for (int i = 0; i < 32; i++) jmap[i] = 17 + i % 15;   /* quelli che la mappatura non nomina non devono accendere un tasto a caso */
+        for (int i = 0; i < 32; i++) jmap[i] = 17 + i % 15;   /* quelli che la mappatura non nomina non devono accendere un tasto a caso... */
+        jmap[10] = 10;                                        /* ...tranne FN (b10): sull'R36S la mappatura non lo nomina ma e' il suo tasto */
         for (unsigned i = 0; i < sizeof lg / sizeof *lg; i++) {
             SDL_GameControllerButtonBind b = SDL_GameControllerGetBindForButton(pad_gc, (SDL_GameControllerButton)lg[i][0]);
             if (b.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && b.value.button >= 0 && b.value.button < 32) jmap[b.value.button] = lg[i][1];
+        }
+        /* L2 e R2: per SDL sono "grilletti" (assi), ma ZyperOS li lega a un tasto (lefttrigger:b6): si cerca quale */
+        static const int ta[][2] = {{SDL_CONTROLLER_AXIS_TRIGGERLEFT, 6}, {SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 7}};
+        for (unsigned i = 0; i < 2; i++) {
+            SDL_GameControllerButtonBind b = SDL_GameControllerGetBindForAxis(pad_gc, (SDL_GameControllerAxis)ta[i][0]);
+            if (b.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && b.value.button >= 0 && b.value.button < 32) jmap[b.value.button] = ta[i][1];
         }
     }
     { const char *st = getenv("TOOLBOX_STICKS"); if (st && *st) show_sticks = atoi(st) >= 2; }
@@ -1930,7 +1948,7 @@ int main(int argc, char **argv) {
     }
     if (pg && !strcmp(pg, "battery")) {   /* prove: TOOLBOX_BATTERY=ok|charging|nolog|off|notemp (simulato); senza, legge davvero (SYS, USERDATA_PATH, PULSO_UD); TOOLBOX_SELECT, TOOLBOX_STMSG=1, TOOLBOX_BATSUB=ask, TOOLBOX_SUB=graph, TOOLBOX_GRAPH=1, TOOLBOX_APROG */
         page = P_BATTERY;
-        if (getenv("TOOLBOX_RANGE")) batrange = atoi(getenv("TOOLBOX_RANGE")) % 4;
+        if (getenv("TOOLBOX_RANGE")) batrange = atoi(getenv("TOOLBOX_RANGE")) % 5;
         if (getenv("TOOLBOX_BATTERY")) bat_fake(getenv("TOOLBOX_BATTERY"));
         else { bw_start(0); while (bw_state == 1) SDL_Delay(5); if (bw_state == 2) { SDL_WaitThread(bw_th, NULL); bw_th = NULL; bw_state = 0; bw_parse(bw_out); }
                bw_start(1); while (bw_state == 1) SDL_Delay(5); if (bw_state == 2) { SDL_WaitThread(bw_th, NULL); bw_th = NULL; bw_state = 0; bg_parse(bw_out); } }
@@ -2129,7 +2147,7 @@ int main(int argc, char **argv) {
                 } else if (batgraph) {
                     if (k == SDLK_ESCAPE) { batgraph = 0; btver++; }
                     else if (k == SDLK_RETURN && !e.key.repeat) { batgrpct = !batgrpct; btver++; }
-                    else if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_PAGEUP || k == SDLK_PAGEDOWN) { batrange = (batrange + (k == SDLK_LEFT || k == SDLK_PAGEUP ? 3 : 1)) % 4; bg_n = 0; bw_lastg = 0; if (batfake) bat_fake_graph(); btver++; }
+                    else if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_PAGEUP || k == SDLK_PAGEDOWN) { batrange = (batrange + (k == SDLK_LEFT || k == SDLK_PAGEUP ? 4 : 1)) % 5; bg_n = 0; bw_lastg = 0; if (batfake) bat_fake_graph(); btver++; }
                 } else {
                     bat_build();
                     if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 2; bat_msg[0] = 0; }
