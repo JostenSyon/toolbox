@@ -915,20 +915,29 @@ static int bt_play_start(void) {
  * Un valore piu' lungo del suo posto scorre avanti e indietro, solo nella riga col cursore (attesa 1400 ms, 70 unita' al secondo,
  * ferma 900 ms alla fine); le altre righe lo accorciano. Ritorna 1 se qualcosa si muove (da ridisegnare). */
 #define LIST_ROWS 6
+/* la tela delle liste segue la forma dello schermo, come in ZyperOS: 16:9 piu' larga, 1:1 piu' alta (la R36S, 4:3, resta 640x480 identica) */
+static int LW = 640, LH = 480, list_rows = LIST_ROWS;
+static void canvas_for(int w, int h) {
+    if (w < 1 || h < 1) { LW = 640; LH = 480; return; }
+    if (w * 3 >= h * 4) { LH = 480; LW = (480 * w + h / 2) / h; if (LW < 640) LW = 640; }   /* piu' largo di 4:3 */
+    else { LW = 640; LH = (640 * h + w / 2) / w; if (LH < 480) LH = 480; }   /* piu' stretto */
+}
 static const int *list_spark = NULL; static int list_spark_n = 0, list_spark_row = -1;   /* grafico piccolo (mV) a sinistra del valore di una riga */
 static const int *list_dots = NULL;   /* un pallino per riga a sinistra del valore: 1 verde, 2 rosso, 3 grigio */
 static int list_keep = 0, list_warn = 0, list_bar = 0;   /* bar: barra di avanzamento (A tenuto) al posto del testo del piede */   /* keep: il testo del piede sta a sinistra e i tasti A/B restano a destra; warn: righe con il valore in colore di avviso (bit per riga) */
 static int list_dot = -1;   /* riga con il pallino verde (running) accanto al valore */
 static const char *list_ha = "Select", *list_hb = "Back", *list_f1 = NULL, *list_f2 = NULL;   /* f1/f2: testo nel piede al posto della legenda */
 static int list_panel(const char *title, int n, const char **lab, const char **val, const int *dim, int sel, int *top, int *py_out) {
-    int pw = U(976), row_h = U(72), pad = U(56), rad = U(28), fr = U(3), moving = 0;   /* pannello: 24 unita' dai bordi dello schermo (976 di 1024) */
+    SDL_RenderSetLogicalSize(R, LW, LH);   /* questa pagina usa la tela della forma dello schermo */
+    int pw = LW - U(48) > U(976) ? U(976) : LW - U(48), row_h = U(72), pad = U(56), rad = U(28), fr = U(3), moving = 0;   /* pannello: 24 unita'' dai bordi dello schermo (976 di 1024) */
     /* dimensioni come menu_panel.c: head_h = riga del titolo + pad (:471), righe da head_h + pad/2 (:474), filetto sotto il titolo a panel.y + head_h (:873);
      * finestra = (MENU_AVAIL_H - content_off - pad - footer) / row_h (:570, :603), MENU_AVAIL_H = 768 - 96 - 24 (panel.h:321); pannello centrato, mai sopra y 96 (:746-748).
      * Il footer (filetto + legenda dei tasti) e' una scelta nostra sull'aspetto dello screenshot: non verificato nel sorgente. */
     int head_h = TTF_FontLineSkip(F_LABEL) + pad, content_off = head_h + pad / 2, foot_h = pad / 2 + 2 + U(44);
-    int vis = n < LIST_ROWS ? n : LIST_ROWS;   /* scelta nostra: sempre 6 righe di altezza (una piu' del nativo), uguale in tutte le pagine */
-    int ph = content_off + LIST_ROWS * row_h + foot_h + pad * 7 / 12;
-    int px = (640 - pw) / 2, py = 12;
+    list_rows = LIST_ROWS + (LH - 480) / row_h;
+    int vis = n < list_rows ? n : list_rows;   /* scelta nostra: sempre 6 righe di altezza (una piu' del nativo), uguale in tutte le pagine */
+    int ph = content_off + list_rows * row_h + foot_h + pad * 7 / 12;
+    int px = (LW - pw) / 2, py = 12;
     if (sel < *top) *top = sel;
     if (sel >= *top + vis) *top = sel - vis + 1;
     SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255); SDL_RenderClear(R);
@@ -1010,9 +1019,9 @@ static int list_panel(const char *title, int n, const char **lab, const char **v
     SDL_RenderSetClipRect(R, NULL);
     SDL_SetRenderDrawColor(R, C_SUB.r, C_SUB.g, C_SUB.b, 255);
     if (*top > 0) for (int i = 0; i < U(12); i++) SDL_RenderDrawLine(R, px + pw / 2 - i, y0 - 3 + i - U(12) / 2, px + pw / 2 + i, y0 - 3 + i - U(12) / 2);
-    if (*top + vis < n) for (int i = 0; i < U(12); i++) SDL_RenderDrawLine(R, px + pw / 2 - i, y0 + LIST_ROWS * row_h + 2 - i + U(12) / 2, px + pw / 2 + i, y0 + LIST_ROWS * row_h + 2 - i + U(12) / 2);
+    if (*top + vis < n) for (int i = 0; i < U(12); i++) SDL_RenderDrawLine(R, px + pw / 2 - i, y0 + list_rows * row_h + 2 - i + U(12) / 2, px + pw / 2 + i, y0 + list_rows * row_h + 2 - i + U(12) / 2);
     SDL_SetRenderDrawColor(R, C_LINE.r, C_LINE.g, C_LINE.b, 255);   /* sotto le righe: filetto e legenda dei tasti dentro il pannello, come ZyperOS */
-    int fry = y0 + LIST_ROWS * row_h + pad / 4, fcy = (fry + 2 + py + ph - fr) / 2;   /* al centro tra il filetto e il bordo del pannello */
+    int fry = y0 + list_rows * row_h + pad / 4, fcy = (fry + 2 + py + ph - fr) / 2;   /* al centro tra il filetto e il bordo del pannello */
     SDL_Rect fl = {px + pad, fry, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &fl);
     if (list_bar > 0) { rrect(px + pad, fcy - 8, pw - 2 * pad, 16, 8, C_BADGE, 255); rrect(px + pad, fcy - 8, 16 + (pw - 2 * pad - 16) * list_bar / 100, 16, 8, C_PILL, 255); }
     else if (list_keep && list_f1) {
@@ -1649,7 +1658,7 @@ static void scr_key(SDL_Keycode k) {
 }
 static void screen_pattern(void);
 static void draw_screen(void) {
-    screen_pattern();
+    SDL_RenderSetLogicalSize(R, 0, 0); screen_pattern(); SDL_RenderSetLogicalSize(R, 640, 480);   /* il disegno riempie tutti i pixel, i comandi restano sulla tela 640x480 */
     if (screen_hint_on()) {   /* pillola scura, larga quanto serve: A avanti, croce sinistra indietro, B esce */
         static const char *key[5] = {"A", "<", "^", "X", "B"}, *lab[5] = {"Next", "Back", "Time", "Order", "Exit"};
         int lw[5], total = 28, gap = 20, pw = 0, ph = 40;
@@ -1680,35 +1689,43 @@ static void draw_screen(void) {
         text(F_SMALL, c, 320, 41, (Col){255, 255, 255}, 1);
     }
 }
-static void pat_raw(int pattern) {
+static int phys_w = 640, phys_h = 480;   /* risoluzione vera dello schermo: lo Screen test disegna li', non sulla tela 640x480 */
+static void pat_raw(int pattern, int W, int H) {
     SDL_SetRenderDrawColor(R, 0, 0, 0, 255); SDL_RenderClear(R);
-    if (pattern == 5) for (int x = 0; x < 640; x++) { int v = x * 255 / 639; SDL_SetRenderDrawColor(R, v, v, v, 255); SDL_RenderDrawLine(R, x, 0, x, 479); }
+    if (pattern == 5) for (int x = 0; x < W; x++) { int v = W > 1 ? x * 255 / (W - 1) : 0; SDL_SetRenderDrawColor(R, v, v, v, 255); SDL_RenderDrawLine(R, x, 0, x, H - 1); }
     if (pattern == 6) {
         static const Col bars[] = {{255, 255, 255}, {255, 255, 0}, {0, 255, 255}, {0, 255, 0}, {255, 0, 255}, {255, 0, 0}, {0, 0, 255}, {0, 0, 0}};
-        for (int i = 0; i < 8; i++) { SDL_SetRenderDrawColor(R, bars[i].r, bars[i].g, bars[i].b, 255); SDL_Rect r = {i * 80, 0, 80, 480}; SDL_RenderFillRect(R, &r); }
+        for (int i = 0; i < 8; i++) { SDL_SetRenderDrawColor(R, bars[i].r, bars[i].g, bars[i].b, 255); int x0 = W * i / 8, x1 = W * (i + 1) / 8; SDL_Rect r = {x0, 0, x1 - x0, H}; SDL_RenderFillRect(R, &r); }
     }
-    if (pattern == 7) { SDL_SetRenderDrawColor(R, 255, 255, 255, 255); for (int x = 0; x < 640; x += 32) SDL_RenderDrawLine(R, x, 0, x, 479); for (int y = 0; y < 480; y += 32) SDL_RenderDrawLine(R, 0, y, 639, y); SDL_RenderDrawLine(R, 639, 0, 639, 479); SDL_RenderDrawLine(R, 0, 479, 639, 479); }
+    if (pattern == 7) {   /* griglia ogni 32 punti dello schermo vero, con il bordo */
+        SDL_SetRenderDrawColor(R, 255, 255, 255, 255);
+        for (int x = 0; x < W; x += 32) SDL_RenderDrawLine(R, x, 0, x, H - 1);
+        for (int y = 0; y < H; y += 32) SDL_RenderDrawLine(R, 0, y, W - 1, y);
+        SDL_RenderDrawLine(R, W - 1, 0, W - 1, H - 1); SDL_RenderDrawLine(R, 0, H - 1, W - 1, H - 1);
+    }
 }
 static void screen_pattern(void) {
     static const Col sol[] = {{255, 255, 255}, {0, 0, 0}, {255, 0, 0}, {0, 255, 0}, {0, 0, 255}};
     if (pattern < 5) { SDL_SetRenderDrawColor(R, sol[pattern].r, sol[pattern].g, sol[pattern].b, 255); SDL_RenderClear(R); return; }
     if (pattern >= 5 && pattern <= 7) {   /* sfumatura, barre e griglia: si disegnano una volta sola in una texture */
-        static SDL_Texture *pt[8];
+        static SDL_Texture *pt[8]; static int ptw[8], pth[8];
+        if (pt[pattern] && (ptw[pattern] != phys_w || pth[pattern] != phys_h)) { SDL_DestroyTexture(pt[pattern]); pt[pattern] = NULL; }   /* la risoluzione e' cambiata */
         if (!pt[pattern]) {
-            pt[pattern] = SDL_CreateTexture(R, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 640, 480);
-            if (pt[pattern]) { SDL_SetRenderTarget(R, pt[pattern]); pat_raw(pattern); SDL_SetRenderTarget(R, NULL); }
-            else pat_raw(pattern);
+            pt[pattern] = SDL_CreateTexture(R, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, phys_w, phys_h); ptw[pattern] = phys_w; pth[pattern] = phys_h;
+            if (pt[pattern]) { SDL_SetRenderTarget(R, pt[pattern]); pat_raw(pattern, phys_w, phys_h); SDL_SetRenderTarget(R, NULL); }
+            else pat_raw(pattern, phys_w, phys_h);
         }
         if (pt[pattern]) SDL_RenderCopy(R, pt[pattern], NULL, NULL);
         return;
     }
     if (pattern == 8) {   /* scacchiera a un pixel: si prepara una volta sola in una texture (150 mila punti uno per uno erano lentissimi) */
-        static SDL_Texture *chk = NULL;
+        static SDL_Texture *chk = NULL; static int chw, chh;
+        if (chk && (chw != phys_w || chh != phys_h)) { SDL_DestroyTexture(chk); chk = NULL; }
         if (!chk) {
-            SDL_Surface *su = SDL_CreateRGBSurfaceWithFormat(0, 640, 480, 32, SDL_PIXELFORMAT_ARGB8888);
+            SDL_Surface *su = SDL_CreateRGBSurfaceWithFormat(0, phys_w, phys_h, 32, SDL_PIXELFORMAT_ARGB8888); chw = phys_w; chh = phys_h;
             if (su) {
                 Uint32 *px = su->pixels;
-                for (int y = 0; y < 480; y++) for (int x = 0; x < 640; x++) px[y * (su->pitch / 4) + x] = ((x + y) & 1) ? 0xFF000000u : 0xFFFFFFFFu;
+                for (int y = 0; y < phys_h; y++) for (int x = 0; x < phys_w; x++) px[y * (su->pitch / 4) + x] = ((x + y) & 1) ? 0xFF000000u : 0xFFFFFFFFu;
                 chk = SDL_CreateTextureFromSurface(R, su); SDL_FreeSurface(su);
                 if (chk) SDL_SetTextureScaleMode(chk, SDL_ScaleModeNearest);
             }
@@ -1791,7 +1808,11 @@ static void draw_ledcolor(int sel) {
 static void draw_dtb(void) {
     panel(dtbmode ? "Change board" : "Change panel");
     int px = 15, py = 40, pw = 610, ph = 400, rows = 5, rh = NROW_H;
-    if (!ndtb) { text(F_MENU, bootdir[0] ? "No overlays found" : "The boot partition is not mounted", px + pw / 2, py + 200, C_SUB, 1); }
+    if (!ndtb) {
+        int other = !bootdir[0] && (strstr(dev_name, "Brick") || strstr(dev_name, "Smart Pro") || strstr(dev_name, "Pixel"));   /* queste console non hanno r36s-boot.txt: non e' una partizione che manca */
+        text(F_MENU, other ? "Not available on this console" : bootdir[0] ? "No overlays found" : "The boot partition is not mounted", px + pw / 2, py + 200, C_SUB, 1);
+        if (other) text(F_SMALL, "Its screen and board are not changed here.", px + pw / 2, py + 240, C_SUB, 1);
+    }
     if (dtbsel < dtbtop) dtbtop = dtbsel;
     if (dtbsel >= dtbtop + rows) dtbtop = dtbsel - rows + 1;
     for (int i = 0; i < rows && dtbtop + i < ndtb; i++) {
@@ -1818,6 +1839,9 @@ static void draw_dtb(void) {
 
 static void draw(int sel) {
     list_moving = 0;
+    if (page != P_SCREEN) {   /* le bande fuori dalla tela (schermi 16:9, 1:1) non vanno lasciate al caso: sfondo pieno su tutto lo schermo */
+        SDL_RenderSetLogicalSize(R, 0, 0); SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255); SDL_RenderClear(R); SDL_RenderSetLogicalSize(R, 640, 480);
+    }
     if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else if (page == P_BT) draw_bt(btsel); else if (page == P_KCONF) draw_kconf(); else if (page == P_KDL) draw_kdl(); else if (page == P_STARTUP) draw_startup(); else if (page == P_SERVICES) draw_services(); else if (page == P_BATTERY) draw_battery(); else draw_screen();
     SDL_RenderPresent(R);
 }
@@ -1854,12 +1878,15 @@ int main(int argc, char **argv) {
     for (int i = 0; i < SDL_NumJoysticks(); i++) { SDL_Joystick *j = SDL_JoystickOpen(i); if (j && SDL_JoystickNumButtons(j) > nbuttons) nbuttons = SDL_JoystickNumButtons(j); }
     const char *shot = getenv("TOOLBOX_SHOT");
     /* sulla console: schermo intero; la tela e' 640x480 e si adatta a schermi di altra forma (R36S Plus, ecc.) */
-    SDL_Window *w = SDL_CreateWindow("Toolbox", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 640, 480,
+    int ww = 640, wh = 480; if (shot && getenv("TOOLBOX_PANEL")) sscanf(getenv("TOOLBOX_PANEL"), "%dx%d", &ww, &wh);   /* prova: schermo di un'altra misura */
+    SDL_Window *w = SDL_CreateWindow("Toolbox", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh,
                                      shot ? SDL_WINDOW_HIDDEN : getenv("TOOLBOX_WINDOW") ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     if (!w) { fprintf(stderr, "finestra: %s\n", SDL_GetError()); return 3; }
     R = shot ? SDL_CreateRenderer(w, -1, SDL_RENDERER_SOFTWARE) : SDL_CreateRenderer(w, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!R) R = SDL_CreateRenderer(w, -1, SDL_RENDERER_SOFTWARE);
     if (!R) { fprintf(stderr, "renderer: %s\n", SDL_GetError()); return 3; }
+    SDL_GetRendererOutputSize(R, &phys_w, &phys_h); if (phys_w < 1 || phys_h < 1) { phys_w = 640; phys_h = 480; }
+    canvas_for(phys_w, phys_h);
     SDL_RenderSetLogicalSize(R, 640, 480);
     SDL_ShowCursor(SDL_DISABLE);
     /* i font sono quelli di ZyperOS (menu.ttf = Lexend Regular, title.ttf = Lexend SemiBold): si usano dal sistema */
@@ -1926,7 +1953,8 @@ int main(int argc, char **argv) {
     draw(sel);
     if (shot && getenv("TOOLBOX_WAIT")) { SDL_Delay(500); draw(sel); }   /* prova: la lista scorre fino alla riga scelta prima della foto */
     if (shot) {
-        SDL_Surface *s = SDL_CreateRGBSurface(0, 640, 480, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000);
+        SDL_Surface *s = SDL_CreateRGBSurface(0, phys_w, phys_h, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000);
+        SDL_RenderSetLogicalSize(R, 0, 0);   /* si legge tutto lo schermo, non solo la tela 640x480 */
         SDL_RenderReadPixels(R, NULL, s->format->format, s->pixels, s->pitch);
         SDL_SaveBMP(s, shot);
         return 0;

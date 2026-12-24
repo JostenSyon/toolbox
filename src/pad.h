@@ -20,8 +20,9 @@ static void pad_open(int idx) {
     if (!SDL_IsGameController(idx)) {
         char g[40];
         SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(idx), g, sizeof g);
-        fprintf(stderr, "pad: '%s' (%s) non ha una mappatura\n", SDL_JoystickNameForIndex(idx), g);
-        return;
+        fprintf(stderr, "pad: '%s' (%s) non ha una mappatura: se ne prova una generica (A b0, B b1, X b2, Y b3, spalle b4/b5, Select b6, Start b7, croce hat 0)\n", SDL_JoystickNameForIndex(idx), g);
+        char m[400]; snprintf(m, sizeof m, "%s,Generic pad,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,back:b6,start:b7,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,", g);
+        if (SDL_GameControllerAddMapping(m) < 0 || !SDL_IsGameController(idx)) return;
     }
     SDL_GameController *gc = SDL_GameControllerOpen(idx);
     if (gc) { pad_count++; if (!pad_gc) pad_gc = gc; }
