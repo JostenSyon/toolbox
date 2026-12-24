@@ -21,7 +21,19 @@ static void pad_open(int idx) {
         char g[40];
         SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(idx), g, sizeof g);
         fprintf(stderr, "pad: '%s' (%s) non ha una mappatura: se ne prova una generica (A b0, B b1, X b2, Y b3, spalle b4/b5, Select b6, Start b7, croce hat 0)\n", SDL_JoystickNameForIndex(idx), g);
-        char m[400]; snprintf(m, sizeof m, "%s,Generic pad,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,back:b6,start:b7,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,", g);
+        char m[500];
+        const char *nm = SDL_JoystickNameForIndex(idx); if (!nm) nm = "";
+        /* Pad delle console ZyperOS senza mappa da PortMaster (PM_SDL_LINE vuoto): la croce e' fatta di tasti (BTN_DPAD_*) e SDL numera i tasti nell'ordine dei codici
+         * (i file *_input.h e devinput.h in src/device di ZyperOS): A b0, B b1, X b2, Y b3, L1 b4, R1 b5, L2 b6, R2 b7, Select b8, Start b9, poi la croce (dpad) e Menu */
+        int dpad = -1, menu = -1;
+        if (strstr(nm, "Brick")) { dpad = 13; menu = 10; }                    /* Brick, Brick Pro: Menu b10, F1 b11, F2 b12, croce b13-b16 */
+        else if (strstr(nm, "Smart Pro")) { dpad = 11; menu = 10; }           /* Smart Pro, Smart Pro S: Menu b10, croce b11-b14 */
+        else if (strstr(nm, "pixel2")) { dpad = 10; menu = 14; }              /* Pixel 2: croce b10-b13, Menu (TRIGGER_HAPPY1) b14 */
+        if (dpad >= 0) {
+            fprintf(stderr, "pad: '%s' senza mappa: uso quella di ZyperOS (A b0 B b1 X b2 Y b3, L1 b4 R1 b5 L2 b6 R2 b7, Select b8 Start b9, croce da b%d)\n", nm, dpad);
+            snprintf(m, sizeof m, "%s,%s,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,guide:b%d,dpup:b%d,dpdown:b%d,dpleft:b%d,dpright:b%d,", g, nm, menu, dpad, dpad + 1, dpad + 2, dpad + 3);
+        } else
+        snprintf(m, sizeof m, "%s,Generic pad,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,back:b6,start:b7,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,", g);
         if (SDL_GameControllerAddMapping(m) < 0 || !SDL_IsGameController(idx)) return;
     }
     SDL_GameController *gc = SDL_GameControllerOpen(idx);
