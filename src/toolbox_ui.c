@@ -1810,8 +1810,8 @@ static void draw_dtb(void) {
     int px = 15, py = 40, pw = 610, ph = 400, rows = 5, rh = NROW_H;
     if (!ndtb) {
         int other = !bootdir[0] && (strstr(dev_name, "Brick") || strstr(dev_name, "Smart Pro") || strstr(dev_name, "Pixel"));   /* queste console non hanno r36s-boot.txt: non e' una partizione che manca */
-        text(F_MENU, other ? "Not available on this console" : bootdir[0] ? "No overlays found" : "The boot partition is not mounted", px + pw / 2, py + 200, C_SUB, 1);
-        if (other) text(F_SMALL, "Its screen and board are not changed here.", px + pw / 2, py + 240, C_SUB, 1);
+        text(F_MENU, other ? "Nothing to do here" : bootdir[0] ? "No overlays found" : "The boot partition is not mounted", px + pw / 2, py + 200, C_SUB, 1);
+        if (other) text(F_SMALL, "Everything works fine on this console.", px + pw / 2, py + 240, C_SUB, 1);
     }
     if (dtbsel < dtbtop) dtbtop = dtbsel;
     if (dtbsel >= dtbtop + rows) dtbtop = dtbsel - rows + 1;
@@ -1832,9 +1832,11 @@ static void draw_dtb(void) {
     if (ndtb && !dtbs[dtbsel].same) snprintf(l, sizeof l, "Grey: may stop the console from starting");
     else if (dtbmode) snprintf(l, sizeof l, "This console says: %s", boardseen[0] ? boardseen : "-");
     else snprintf(l, sizeof l, "Change a screen only to match your console");
-    text(F_SMALL, l, px + pw / 2, py + ph - 70, C_SUB, 1);
-    int fx = px + 120, fy = foot_cy();
-    hint(&fx, fy, "A", "Select"); hint(&fx, fy, "B", "Back");
+    int nothing = !ndtb && !bootdir[0] && (strstr(dev_name, "Brick") || strstr(dev_name, "Smart Pro") || strstr(dev_name, "Pixel"));   /* niente da scegliere su questa console */
+    if (!nothing) text(F_SMALL, l, px + pw / 2, py + ph - 70, C_SUB, 1);
+    int fx = px + (nothing ? 235 : 120), fy = foot_cy();
+    if (!nothing) hint(&fx, fy, "A", "Select");
+    hint(&fx, fy, "B", "Back");
 }
 
 static void draw(int sel) {
