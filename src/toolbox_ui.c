@@ -8,6 +8,8 @@
 #include "pad.h"   /* su ZyperOS (R36S_PAD=1) A/B/croce diventano tasti */
 #include <dirent.h>
 #include <math.h>
+#include <signal.h>
+#include <unistd.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +164,16 @@ enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CO
 static int page = P_MENU, pattern = 0;
 #define NPATTERNS 9
 static int pressed[32], nbuttons = 0, hat = 0, axis_dir[8], axis_val[8];
+static int jmap[32];   /* tasto fisico del pad -> numero che la schermata Tasti usa (A 1, B 0, X 2, Y 3, L1 4, R1 5, L2 6, R2 7, Select 8, Start 9, FN 10, L3 11, R3 12, croce 13-16) */
+static int show_sticks = 1;   /* TOOLBOX_STICKS la da' ZyperOS: la Brick non ha stick */
+static const char *dev_name = "";
+static volatile int cur_page = 0;
+/* se il programma cade, una riga in ui.log dice quale segnale e in quale pagina; poi Toolbox.sh scrive crash.log */
+static void on_crash(int sig) {
+    char m[64]; int n = snprintf(m, sizeof m, "crash: signal %d, page %d\n", sig, cur_page);
+    if (n > 0) { ssize_t r = write(2, m, (size_t)n); (void)r; }
+    _exit(128 + sig);
+}
 static char last[64] = "";
 
 
@@ -1584,7 +1596,7 @@ static void draw_buttons(void) {
     rrect(px + 205, py + 226, 66, 24, 12, FILL(8), 255);  text(F_SMALL, "Select", px + 238, py + 238, INK(8), 1);
     rrect(px + 289, py + 226, 66, 24, 12, FILL(9), 255);  text(F_SMALL, "Start", px + 322, py + 238, INK(9), 1);
     /* stick: cerchio con un punto che segue il valore; premuto (L3, R3) si accende */
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < 2 && show_sticks; k++) {
         int sx = px + (k ? 410 : 150), sy = py + 322, r = 30, st = k ? 12 : 11;
         rrect(sx - r, sy - r, 2 * r, 2 * r, r, ON(st) ? C_PILL : C_BADGE, 255);
         int dx = axis_val[k * 2] * (r - 8) / 32768, dy = axis_val[k * 2 + 1] * (r - 8) / 32768;
@@ -1592,8 +1604,10 @@ static void draw_buttons(void) {
         text(F_SMALL, k ? "R3" : "L3", sx, sy - r - 8, INK(st), 1);
     }
     char l[64];
+    if (show_sticks) {
     snprintf(l, sizeof l, "L  X %d  Y %d", axis_val[0], axis_val[1]); text(F_SMALL, l, px + 280, py + 306, C_TEXT, 1);
     snprintf(l, sizeof l, "R  X %d  Y %d", axis_val[2], axis_val[3]); text(F_SMALL, l, px + 280, py + 332, C_TEXT, 1);
+    }
     int fx = px + 150, fy = foot_cy();
     if (bprog > 0) {
         rrect(px + 36, fy - 8, 488, 16, 8, C_BADGE, 255);
@@ -1818,6 +1832,21 @@ int main(int argc, char **argv) {
     theme();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) || TTF_Init()) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 3; }
     pad_init();
+    for (int i = 0; i < 32; i++) jmap[i] = i;
+    if (pad_gc) {   /* la mappatura che ZyperOS da' a questa console: se i numeri dei tasti non sono quelli dell'R36S, la schermata li ritrova */
+        static const int lg[][2] = {{SDL_CONTROLLER_BUTTON_B, 0}, {SDL_CONTROLLER_BUTTON_A, 1}, {SDL_CONTROLLER_BUTTON_X, 2}, {SDL_CONTROLLER_BUTTON_Y, 3},
+            {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 4}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 5}, {SDL_CONTROLLER_BUTTON_BACK, 8}, {SDL_CONTROLLER_BUTTON_START, 9},
+            {SDL_CONTROLLER_BUTTON_GUIDE, 10}, {SDL_CONTROLLER_BUTTON_LEFTSTICK, 11}, {SDL_CONTROLLER_BUTTON_RIGHTSTICK, 12},
+            {SDL_CONTROLLER_BUTTON_DPAD_UP, 13}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, 14}, {SDL_CONTROLLER_BUTTON_DPAD_LEFT, 15}, {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 16}};
+        for (int i = 0; i < 32; i++) jmap[i] = 17 + i % 15;   /* quelli che la mappatura non nomina non devono accendere un tasto a caso */
+        for (unsigned i = 0; i < sizeof lg / sizeof *lg; i++) {
+            SDL_GameControllerButtonBind b = SDL_GameControllerGetBindForButton(pad_gc, (SDL_GameControllerButton)lg[i][0]);
+            if (b.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && b.value.button >= 0 && b.value.button < 32) jmap[b.value.button] = lg[i][1];
+        }
+    }
+    { const char *st = getenv("TOOLBOX_STICKS"); if (st && *st) show_sticks = atoi(st) >= 2; }
+    { const char *dn = getenv("TOOLBOX_DEVICE"); if (dn) dev_name = dn; fprintf(stderr, "device: %s, sticks %d, video %s\n", *dev_name ? dev_name : "unknown", show_sticks, SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?"); }
+    signal(SIGSEGV, on_crash); signal(SIGBUS, on_crash); signal(SIGFPE, on_crash); signal(SIGABRT, on_crash); signal(SIGILL, on_crash);
     led_scan(); led_load(); if (curcand < 0 || !ledcombo) led_autodetect();
     else if (ledcombo != 3 && ledother < 0)   /* scelta salvata: ritrova il secondo LED (blu/verde) per "Both" */
         for (int i = 0; i < ncand; i++) if (cands[i].gpio < 0 && i != curcand && strstr(cands[i].name, ledcombo == 2 ? "blue" : "green")) ledother = i;
@@ -1909,6 +1938,7 @@ int main(int argc, char **argv) {
     Snap prev, now;
     memset(&prev, 0xff, sizeof prev);
     for (SDL_Event e;;) {
+        cur_page = page;
         int got = SDL_WaitEventTimeout(&e, list_moving ? 8 : 40);   /* in movimento ridisegna spesso: la placca deve scivolare, non saltare */
         { static char lm[120]; static Uint32 lt;   /* i messaggi spariscono da soli e tornano i tasti A e B */
           if (strcmp(lm, bt_msg)) { snprintf(lm, sizeof lm, "%s", bt_msg); lt = SDL_GetTicks(); }
@@ -1966,7 +1996,7 @@ int main(int argc, char **argv) {
         if (page == P_BUTTONS) {
             if (e.type == SDL_JOYBUTTONDOWN || e.type == SDL_JOYBUTTONUP) {
                 int dn = e.type == SDL_JOYBUTTONDOWN;
-                pressed[e.jbutton.button & 31] = dn;
+                pressed[jmap[e.jbutton.button & 31] & 31] = dn;
                 if (dn) snprintf(last, sizeof last, "Button %d", e.jbutton.button);
             }
             if (e.type == SDL_JOYHATMOTION) { hat = e.jhat.value; if (hat) snprintf(last, sizeof last, "D-pad"); }

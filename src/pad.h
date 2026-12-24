@@ -11,6 +11,7 @@
 #include <string.h>
 
 static int pad_enabled = 0, pad_count = 0;
+static SDL_GameController *pad_gc = NULL;   /* il primo pad aperto: serve a sapere quale tasto fisico e' quale tasto logico */
 static SDL_Keycode pad_held = 0;
 static Uint32 pad_next = 0;
 static int pad_axis[2];   /* ultima direzione dello stick: [0] orizzontale, [1] verticale (-1, 0, 1) */
@@ -22,7 +23,8 @@ static void pad_open(int idx) {
         fprintf(stderr, "pad: '%s' (%s) non ha una mappatura\n", SDL_JoystickNameForIndex(idx), g);
         return;
     }
-    if (SDL_GameControllerOpen(idx)) pad_count++;
+    SDL_GameController *gc = SDL_GameControllerOpen(idx);
+    if (gc) { pad_count++; if (!pad_gc) pad_gc = gc; }
     fprintf(stderr, "pad: %s\n", SDL_GameControllerNameForIndex(idx));
 }
 
