@@ -399,7 +399,7 @@ static void board_load(void) {
         memset(x, 0, sizeof *x);
         snprintf(x->id, sizeof x->id, "%.*s", (int)(dot - e->d_name) - 6, e->d_name + 6);
         const char *lab = x->id, *note = "";
-        if (!strcmp(x->id, "r36xx")) { lab = "R36XX"; note = "own Wi-Fi chip"; }
+        if (!strcmp(x->id, "r36xx")) { lab = "R36XX"; note = "Wi-Fi chip, also V30"; }
         else if (!strcmp(x->id, "motor")) { lab = "R36S + rumble motor"; note = "motor added"; }
         else if (!strcmp(x->id, "rgb20s")) { lab = "Powkiddy RGB20S"; note = "screen and motor"; }
         else if (!strcmp(x->id, "r46h")) { lab = "R46H V20"; note = "1024x768"; }
