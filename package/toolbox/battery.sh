@@ -1,7 +1,7 @@
 #!/bin/sh
 # Toolbox, pagina Battery: solo lettura.
 #   battery.sh now     -> chiave=valore: charge, status, voltage (mV), current (mA), temp (decimi di grado, solo se il sensore c'e'), chargeron, log, graphpts
-#   battery.sh graph [1h|6h|12h|24h|full] -> "span=secondi,carga_completa" e poi "secondi_fa,mV,percentuale" del CSV del registro (piu' vecchio per primo, a cubi)
+#   battery.sh graph [1h|6h|12h|24h|full] -> "span=secondi,carga_completa" e poi "secondi_fa,mV,percentuale,in_carica" del CSV del registro (piu' vecchio per primo, a cubi)
 # Come il registro di Pulso 36: ZyperOS ha voltage_avg e current_avg (non _now); il kernel dice "Not charging" anche se carica.
 # Prove senza console: SYS=cartella finta (al posto di /sys), USERDATA_PATH=cartella, PULSO_UD=cartella.
 SYS=${SYS:-/sys}
@@ -35,14 +35,14 @@ puntos() {
     function dias(y, m, d,   yy, mm) { yy = y; mm = m; if (mm <= 2) { yy--; mm += 12 } return 365 * yy + int(yy / 4) - int(yy / 100) + int(yy / 400) + int((153 * (mm - 3) + 2) / 5) + d }
     function t(s,   a) { split(s, a, /[- :]/); return dias(a[1] + 0, a[2] + 0, a[3] + 0) * 86400 + a[4] * 3600 + a[5] * 60 + a[6] }
     BEGIN { n0 = t(now); n = 0 }
-    $1 ~ /^[0-9][0-9][0-9][0-9]-/ && $4 + 0 > 0 { age = n0 - t($1); if (age >= 0 && age <= (mode == "full" ? 259200 : rs) + 300) { A[n] = age; V[n] = $4; P[n] = $3; F[n] = ($2 == "Full" || $3 + 0 >= 99) ? 1 : 0; n++ } }
+    $1 ~ /^[0-9][0-9][0-9][0-9]-/ && $4 + 0 > 0 { age = n0 - t($1); if (age >= 0 && age <= (mode == "full" ? 259200 : rs) + 300) { A[n] = age; V[n] = $4; P[n] = $3; F[n] = ($2 == "Full" || $3 + 0 >= 99) ? 1 : 0; K[n] = ($6 + 0 == 1 && $5 + 0 > 0) ? 1 : 0; n++ } }
     END {
       span = rs; found = 0
       if (mode == "full") { for (i = n - 1; i >= 0; i--) if (F[i]) { span = A[i] < 600 ? 600 : A[i]; found = 1; break } }
       bs = span / 120; if (bs < 60) bs = 60
-      for (i = 0; i < n; i++) if (A[i] <= span) { b = int(A[i] / bs); sa[b] += A[i]; sv[b] += V[i]; sp[b] += P[i]; c[b]++ }
+      for (i = 0; i < n; i++) if (A[i] <= span) { b = int(A[i] / bs); sa[b] += A[i]; sv[b] += V[i]; sp[b] += P[i]; sk[b] += K[i]; c[b]++ }
       print "span=" span "," found "," vr
-      for (b = int(span / bs); b >= 0; b--) if (c[b]) printf "%d,%d,%d\n", sa[b] / c[b], sv[b] / c[b], sp[b] / c[b]
+      for (b = int(span / bs); b >= 0; b--) if (c[b]) printf "%d,%d,%d,%d\n", sa[b] / c[b], sv[b] / c[b], sp[b] / c[b], (sk[b] * 2 >= c[b]) ? 1 : 0
     }'
 }
 case "$1" in

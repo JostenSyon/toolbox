@@ -155,12 +155,13 @@ static void fit_text(char *dst, size_t n, const char *src, int maxw) {   /* acco
 }
 /* menu a schede (sinistra/destra o L1/R1): Toolbox, Test, Hardware */
 static const char *TAB_NAME[3] = {"Toolbox", "Test", "Hardware"};
-static const char *TAB_ROWS[3][6] = {{"LED", "Bluetooth", "Battery", "Autostart", "Services", "About"}, {"Audio test", "Screen test", "Buttons test"}, {"Change panel", "Change board", ""}};
-static const int TAB_N[3] = {6, 3, 2};
+static const char *TAB_ROWS[3][7] = {{"LED", "Bluetooth", "Battery", "Sensors", "Autostart", "Services", "About"}, {"Audio test", "Screen test", "Buttons test", "Benchmark"}, {"Change panel", "Change board", ""}};
+static const int TAB_N[3] = {7, 4, 2};
 static int tab = 0, tsel[3] = {0, 0, 0}, tab_dir = 0; static Uint32 tab_t0 = 0;   /* cambio scheda: nome 96 u, righe 64 u, 160 ms curva out */
 static int list_xoff = 0;
 static const char **list_tabs = NULL; static int list_tab_n = 0, list_tab_on = 0;   /* se list_tabs c'e', l'intestazione e' la barra delle schede */
-enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CONFIRM, P_ABOUT, P_AUDIO, P_BT, P_KCONF, P_KDL, P_STARTUP, P_SERVICES, P_BATTERY };
+enum { P_MENU, P_BUTTONS, P_SCREEN, P_LEDFIND, P_LEDCOLOR, P_DTB, P_LEDASK, P_CONFIRM, P_ABOUT, P_AUDIO, P_BT, P_KCONF, P_KDL, P_STARTUP, P_SERVICES, P_BATTERY, P_BENCH, P_SENSORS };
+static int sn_inst = 0, sn_run = 0;   /* registro temperature: pagina Sensors e riga in Services */
 static int page = P_MENU, pattern = 0;
 #define NPATTERNS 9
 static int pressed[32], nbuttons = 0, hat = 0, axis_dir[8], axis_val[8];
@@ -1351,6 +1352,7 @@ static void sv_build(void) {   /* righe nostre, poi i servizi nativi di ZyperOS 
         else if (svs.reg == R_STUCK) { snprintf(l1, sizeof l1, "Wrote its last line %s ago.", a); sv_add("Battery log", "Stuck", SV_RED, 0, 2, 1, l1, "Expected every minute."); }
         else sv_add("Battery log", "Stuck", SV_RED, 0, 2, 1, "It should run but the process is gone.", "Pulso 36 turned it on.");
     }
+    sv_add("Temperature log", !sn_inst ? "Not installed" : sn_run ? "Running" : "Stopped", !sn_inst ? SV_GREY : sn_run ? SV_GREEN : SV_RED, 0, 0, 0, "Turn it on or off in Sensors.", "One line a minute.");
     static const char *N[5] = {"Wi-Fi", "Watchdog", "Headphone switch", "Compressed memory", "SSH"};
     static const char *W[5] = {"Keeps Wi-Fi connected.", "Restarts the console if it hangs.", "Switches sound when headphones plug in.", "Gives the console more memory.", "Lets you log in over the network."};
     for (int i = 0; i < 5; i++) { char l2[80]; snprintf(l2, sizeof l2, "%s", W[i]);
@@ -1396,6 +1398,8 @@ static void sv_fake(const char *m) {   /* dati simulati per le immagini di prova
 static int batsel = 0, batask = 0, batgraph = 0, batgrpct = 0, batfake = 0; static char bat_msg[160] = "";
 static struct { int known, none, charge, mv, ma, temp, charger, log, pts; char status[24]; } bw;   /* temp: decimi di grado, -1000 = non c'e'; log: 0 non installato, 1 gira, 2 spento */
 #define BG_MAX 240
+static void sn_charge_mark(int x0, int x1, int y);   /* sensors.h: barretta della carica, la stessa dei due grafici */
+static int bg_chg[BG_MAX];
 static int bg_age[BG_MAX], bg_mv[BG_MAX], bg_pct[BG_MAX], bg_n = 0, bg_span = 3600, bg_found = 0, bg_vlo = 0, bg_vhi = 0, batrange = 0;   /* batrange: 0 1 h, 1 6 h, 2 12 h, 3 24 h, 4 desde la ultima carga completa */
 static const char *BG_ARG[5] = {"1h", "6h", "12h", "24h", "full"};
 typedef struct { char lab[24], val[28], w1[80], w2[80]; int dot, dim, act; } BatRow;
@@ -1422,7 +1426,7 @@ static void bw_parse(const char *t) {
 static void bg_parse(const char *t) {
     bg_n = 0; bg_span = 3600; bg_found = 0; bg_vlo = bg_vhi = 0;
     for (const char *q = t; *q && bg_n < BG_MAX; ) { size_t k = strcspn(q, "\n"); char ln[80]; snprintf(ln, sizeof ln, "%.*s", (int)k, q); q += k + (q[k] ? 1 : 0);
-        int a, v, p; if (!strncmp(ln, "span=", 5)) sscanf(ln + 5, "%d,%d,%d,%d", &bg_span, &bg_found, &bg_vlo, &bg_vhi); else if (sscanf(ln, "%d,%d,%d", &a, &v, &p) == 3) { bg_age[bg_n] = a; bg_mv[bg_n] = v; bg_pct[bg_n++] = p; } }
+        int a, v, p, c = 0; if (!strncmp(ln, "span=", 5)) sscanf(ln + 5, "%d,%d,%d,%d", &bg_span, &bg_found, &bg_vlo, &bg_vhi); else if (sscanf(ln, "%d,%d,%d,%d", &a, &v, &p, &c) >= 3) { bg_chg[bg_n] = c; bg_age[bg_n] = a; bg_mv[bg_n] = v; bg_pct[bg_n++] = p; } }
     btver++;
 }
 static void bw_poll(void) {
@@ -1469,6 +1473,7 @@ static void bat_fake_graph(void) {   /* datos simulados del grafico para cada ra
         if (pct > 100) pct = 100; if (pct < 8) pct = 8;
         bg_vlo = 3300; bg_vhi = 4100; bg_age[bg_n] = age; bg_pct[bg_n] = pct; bg_mv[bg_n++] = 3300 + pct * 8 + (i * 11 % 7) * 3 - (batrange ? 0 : 0);
     }
+    for (int k = 0; k < bg_n; k++) bg_chg[k] = k > bg_n * 2 / 3;
 }
 static void bat_fake(const char *m) {   /* dati simulati per le immagini di prova */
     memset(&bw, 0, sizeof bw); batfake = 1; bw.known = 1; bw.temp = 312; bw.log = 1; bw.charge = 46; bw.mv = 3498; bw.ma = -626; snprintf(bw.status, sizeof bw.status, "Discharging");
@@ -1497,7 +1502,7 @@ static void draw_battery_ask(void) {
 }
 static void draw_battery_graph(void) {
     panel("Battery graph");
-    int px = 15, pw = 610, cx = px + pw / 2; int x0 = 100, x1 = px + pw - 36, y0 = 136, y1 = 346;   /* el grafico ocupa casi todo el panel */
+    int px = 15, pw = 610, cx = px + pw / 2; int x0 = 100, x1 = px + pw - 36, y0 = 136, y1 = 336;   /* el grafico ocupa casi todo el panel */
     static const char *RL[5] = {"last hour", "last 6 hours", "last 12 hours", "last 24 hours", "since the last full charge"};
     if (bg_n < 2) { text(F_MENU, bg_n || bw.pts ? "Loading..." : "No data yet.", cx, 200, C_TEXT, 1); text(F_SMALL, bg_n || bw.pts ? "" : "Turn on the log first.", cx, 240, C_SUB, 1); }
     else {
@@ -1540,7 +1545,16 @@ static void draw_battery_graph(void) {
             lx = x; ly = y;
         }
         rrect(lx - 5, ly - 5, 10, 10, 5, C_PILL, 255);
-        { char ax[24]; if (eff < 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff < 7200 && eff % 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff % 3600 == 0 || eff >= 86400 * 2) snprintf(ax, sizeof ax, "-%d h", eff / 3600); else snprintf(ax, sizeof ax, "-%d h %02d min", eff / 3600, eff % 3600 / 60); if (batrange == 4 && bg_found) { char b2[40]; snprintf(b2, sizeof b2, "%s (full)", ax); snprintf(ax, sizeof ax, "%s", b2); } text(F_TINY, ax, x0, y1 + 22, C_SUB, 1); text(F_TINY, "now", x1, y1 + 22, C_SUB, 1); }
+        {   /* quando era in carica: barretta verde sotto il grafico, sempre visibile; un buco nel registro la interrompe */
+            int from = -1, to = 0, lim = (eff / 120 < 60 ? 60 : eff / 120) * 3; if (lim < 300) lim = 300;
+            for (int k = 1; k <= n; k++) {
+                if (k < n && bg_chg[k] && bg_age[k - 1] - bg_age[k] <= lim) {
+                    int a0 = bg_age[k - 1] > eff ? eff : bg_age[k - 1], a1 = bg_age[k] > eff ? eff : bg_age[k];
+                    if (from < 0) from = x1 - (x1 - x0) * a0 / eff; to = x1 - (x1 - x0) * a1 / eff;
+                } else if (from >= 0) { sn_charge_mark(from, to, y1 + 17); from = -1; }
+            }
+        }
+        { char ax[24]; if (eff < 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff < 7200 && eff % 3600) snprintf(ax, sizeof ax, "-%d min", eff / 60); else if (eff % 3600 == 0 || eff >= 86400 * 2) snprintf(ax, sizeof ax, "-%d h", eff / 3600); else snprintf(ax, sizeof ax, "-%d h %02d min", eff / 3600, eff % 3600 / 60); if (batrange == 4 && bg_found) { char b2[40]; snprintf(b2, sizeof b2, "%s (full)", ax); snprintf(ax, sizeof ax, "%s", b2); } text(F_TINY, ax, x0, y1 + 36, C_SUB, 1); text(F_TINY, "now", x1, y1 + 36, C_SUB, 1); }
     }
     int fy = foot_cy(); int fx = px + 90;
     hint(&fx, fy, "< >", "Time range"); if (bg_n >= 2) hint(&fx, fy, "A", batgrpct ? "Show voltage" : "Show charge"); hint(&fx, fy, "B", "Back");
@@ -1562,7 +1576,7 @@ static void draw_battery(void) {
 }
 static void draw_menu(int sel) {
     (void)sel; static int mtop[3] = {0, 0, 0};
-    const char *lab[6], *val[6]; int dim[6] = {0};
+    const char *lab[7], *val[7]; int dim[7] = {0};
     for (int i = 0; i < TAB_N[tab]; i++) { lab[i] = TAB_ROWS[tab][i]; val[i] = ""; }
     int bottom = 0; list_ha = "Open"; list_hb = "Close";
     list_f1 = tab == 2 ? "Changes the boot files" : NULL; list_f2 = NULL;
@@ -1851,12 +1865,16 @@ static void draw_dtb(void) {
     hint(&fx, fy, "B", "Back");
 }
 
+#include "bench.h"
+#include "sensors.h"
 static void draw(int sel) {
     list_moving = 0;
     if (page != P_SCREEN) {   /* le bande fuori dalla tela (schermi 16:9, 1:1) non vanno lasciate al caso: sfondo pieno su tutto lo schermo */
         SDL_RenderSetLogicalSize(R, 0, 0); SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255); SDL_RenderClear(R); SDL_RenderSetLogicalSize(R, 640, 480);
     }
-    if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else if (page == P_BT) draw_bt(btsel); else if (page == P_KCONF) draw_kconf(); else if (page == P_KDL) draw_kdl(); else if (page == P_STARTUP) draw_startup(); else if (page == P_SERVICES) draw_services(); else if (page == P_BATTERY) draw_battery(); else draw_screen();
+    if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else if (page == P_BT) draw_bt(btsel); else if (page == P_KCONF) draw_kconf(); else if (page == P_KDL) draw_kdl(); else if (page == P_STARTUP) draw_startup(); else if (page == P_SERVICES) draw_services(); else if (page == P_BENCH) draw_bench();
+    else if (page == P_SENSORS) draw_sensors();
+    else if (page == P_BATTERY) draw_battery(); else draw_screen();
     SDL_RenderPresent(R);
 }
 
@@ -1958,6 +1976,12 @@ int main(int argc, char **argv) {
     }
     if (pg && !strcmp(pg, "bt")) { page = P_BT; bt_refresh(); while (bt_chk != 2) SDL_Delay(5); bt_check_poll(); if (getenv("TOOLBOX_INST")) { bt_payload = 1; bt_present = 1;  bt_inst = atoi(getenv("TOOLBOX_INST")); if (bt_inst) bt_svc = 1; } if (getenv("TOOLBOX_KERN")) { bt_kern = atoi(getenv("TOOLBOX_KERN")); } if (getenv("TOOLBOX_SELECT")) btsel = atoi(getenv("TOOLBOX_SELECT")); }
     if (pg && !strcmp(pg, "audio")) page = P_AUDIO;
+    if (pg && !strcmp(pg, "sensors")) { page = P_SENSORS; sn_enter(); const char *m = getenv("TOOLBOX_SENSORS"); if (m && !strcmp(m, "graph")) { sn_graph = 1; sn_load(); } }
+    if (pg && !strcmp(pg, "bench")) {   /* prove: TOOLBOX_BENCH=run|results */
+        const char *m = getenv("TOOLBOX_BENCH"); page = P_BENCH; bench_load();
+        if (m && !strcmp(m, "results")) bench_view = 1;
+        if (m && !strcmp(m, "run")) { bench_start(0); SDL_Delay(1500); }
+    }
     if (pg && !strcmp(pg, "menu") && getenv("TOOLBOX_TAB")) { tab = atoi(getenv("TOOLBOX_TAB")); tsel[tab] = getenv("TOOLBOX_SUBSEL") ? atoi(getenv("TOOLBOX_SUBSEL")) : 0; }
     if (getenv("TOOLBOX_KMODE")) kmode = atoi(getenv("TOOLBOX_KMODE"));
     if (getenv("TOOLBOX_KERN")) bt_kern = atoi(getenv("TOOLBOX_KERN"));
@@ -1988,7 +2012,7 @@ int main(int argc, char **argv) {
     memset(&prev, 0xff, sizeof prev);
     for (SDL_Event e;;) {
         cur_page = page;
-        int got = SDL_WaitEventTimeout(&e, list_moving ? 8 : 40);   /* in movimento ridisegna spesso: la placca deve scivolare, non saltare */
+        int got = SDL_WaitEventTimeout(&e, bench_demo_on() ? 0 : list_moving ? 8 : 40);   /* in movimento ridisegna spesso: la placca deve scivolare, non saltare */
         { static char lm[120]; static Uint32 lt;   /* i messaggi spariscono da soli e tornano i tasti A e B */
           if (strcmp(lm, bt_msg)) { snprintf(lm, sizeof lm, "%s", bt_msg); lt = SDL_GetTicks(); }
           else if (bt_msg[0] && page == P_BT && !bt_busy && !btplay && SDL_GetTicks() - lt > 3500) { bt_msg[0] = 0; lm[0] = 0; btver++; } }
@@ -2004,11 +2028,11 @@ int main(int argc, char **argv) {
         { static char lm4[160]; static Uint32 lt4;   /* i messaggi di Battery spariscono da soli */
           if (strcmp(lm4, bat_msg)) { snprintf(lm4, sizeof lm4, "%s", bat_msg); lt4 = SDL_GetTicks(); }
           else if (bat_msg[0] && page == P_BATTERY && SDL_GetTicks() - lt4 > 3500) { bat_msg[0] = 0; lm4[0] = 0; btver++; } }
-        int holdms = page == P_STARTUP || page == P_SERVICES || page == P_BATTERY || page == P_ABOUT ? 3500 : 3000;   /* Startup: A tenuto 3,5 s per Restore */
+        int holdms = page == P_STARTUP || page == P_SERVICES || page == P_BATTERY || page == P_ABOUT || page == P_SENSORS ? 3500 : 3000;   /* Startup: A tenuto 3,5 s per Restore */
         aprog = adown ? (int)((SDL_GetTicks() - adown) * 100 / holdms) : 0;
-        if ((page == P_SERVICES || page == P_BATTERY || page == P_ABOUT) && adown) { int el = (int)(SDL_GetTicks() - adown); aprog = el < 450 ? 0 : (el - 450) * 100 / (holdms - 450); }   /* Services: la barra parte dopo 450 ms (una pressione breve mostra solo il suggerimento) e va da 0 a 100 fino ai 3,5 s */
+        if ((page == P_SERVICES || page == P_BATTERY || page == P_ABOUT || page == P_SENSORS) && adown) { int el = (int)(SDL_GetTicks() - adown); aprog = el < 450 ? 0 : (el - 450) * 100 / (holdms - 450); }   /* Services: la barra parte dopo 450 ms (una pressione breve mostra solo il suggerimento) e va da 0 a 100 fino ai 3,5 s */
         if (aprog > 100) aprog = 100;
-        if (adown && SDL_GetTicks() - adown > (Uint32)holdms) { adown = 0; aprog = 0; if (page == P_KCONF) { drv_start(kmode); } else if (page == P_KDL) { sync(); if (system("reboot")) {} } else if (page == P_BATTERY) { snprintf(bw_act, sizeof bw_act, "%s", batask == 2 ? "remove" : "install"); batask = 0; bat_msg[0] = 0; if (!batfake) bw_start(2); else snprintf(bat_msg, sizeof bat_msg, "Preview only.\nNothing was changed."); btver++; }
+        if (adown && SDL_GetTicks() - adown > (Uint32)holdms) { adown = 0; aprog = 0; if (page == P_SENSORS) { sn_action(); btver++; } else if (page == P_KCONF) { drv_start(kmode); } else if (page == P_KDL) { sync(); if (system("reboot")) {} } else if (page == P_BATTERY) { snprintf(bw_act, sizeof bw_act, "%s", batask == 2 ? "remove" : "install"); batask = 0; bat_msg[0] = 0; if (!batfake) bw_start(2); else snprintf(bat_msg, sizeof bat_msg, "Preview only.\nNothing was changed."); btver++; }
         else if (page == P_ABOUT) { rp_start(); btver++; }
         else if (page == P_SERVICES) { sv_build(); if (svrows[svsel].our && svrows[svsel].act) sv_restart(svrows[svsel].our); }
         else if (page == P_STARTUP) {   /* Restore: copia di sicurezza, sostituzione e sh -n li fa startup.sh */
@@ -2019,7 +2043,7 @@ int main(int argc, char **argv) {
         if (bprog > 100) bprog = 100;
         if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
         if (page == P_KDL) { drv_poll(); if (k_ver != 0) { btver += k_ver; k_ver = 0; } }
-        sv_refresh_poll(); bw_poll(); rp_poll(); scr_tick();
+        sv_refresh_poll(); bw_poll(); rp_poll(); scr_tick(); if (bench_poll()) btver++; { static int demo = 0; if (bench_demo_on() != demo) { demo = !demo; SDL_GL_SetSwapInterval(demo ? 0 : 1); btver++; } if (demo) draw(tsel[1]); } if (sn_poll()) btver++;
         if (page == P_BT) { bt_run_poll(); if (bt_need_anim) btver++; }
         if (list_moving) btver++;   /* la placca scivola: ridisegna finche' si muove */
         if (!got) {
@@ -2135,6 +2159,10 @@ int main(int argc, char **argv) {
                         else { kmode = 3; aprog = 0; adown = 0; page = P_KCONF; }
                     }
                 }
+            } else if (page == P_SENSORS) {
+                sensors_key(k, e.key.repeat, &adown); btver++;
+            } else if (page == P_BENCH) {
+                bench_key(k, e.key.repeat); btver++;
             } else if (page == P_AUDIO) {
                 if (k == SDLK_ESCAPE) { audio_close(); page = P_MENU; }
                 if (k == SDLK_UP) audiosel = (audiosel + 3) % 4;
@@ -2157,14 +2185,14 @@ int main(int argc, char **argv) {
                 }
             } else if (page == P_SERVICES) {
                 sv_build();
-                if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 4; sv_msg[0] = 0; adown = 0; aprog = 0; }
+                if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 5; sv_msg[0] = 0; adown = 0; aprog = 0; }
                 if (k == SDLK_UP) { svsel = sv_step(-1); sv_msg[0] = 0; btver++; }
                 if (k == SDLK_DOWN) { svsel = sv_step(1); sv_msg[0] = 0; btver++; }
                 if (k == SDLK_RETURN && !e.key.repeat) { snprintf(sv_msg, sizeof sv_msg, "%s\n%s", svrows[svsel].w1, svrows[svsel].w2); if (svrows[svsel].act && !svfake) adown = SDL_GetTicks(); btver++; }
             } else if (page == P_STARTUP) {
                 st_build();
                 if (stsub == 0) {
-                    if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 3; st_msg[0] = 0; }
+                    if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 4; st_msg[0] = 0; }
                     if (k == SDLK_UP) { stsel = (stsel + stn - 1) % stn; st_msg[0] = 0; btver++; }
                     if (k == SDLK_DOWN) { stsel = (stsel + 1) % stn; st_msg[0] = 0; btver++; }
                     if (k == SDLK_RETURN && !e.key.repeat) {
@@ -2230,11 +2258,13 @@ int main(int argc, char **argv) {
                     if (tab == 0 && r == 0) { ledmsg[0] = 0; light_load(); if (!ledcombo) { page = P_LEDASK; sel = 0; } else if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); } else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; } }
                     else if (tab == 0 && r == 1) { page = P_BT; btsel = 0; bt_msg[0] = 0; bt_known = 0; bt_refresh(); }
                     else if (tab == 0 && r == 2) { page = P_BATTERY; batsel = 0; batask = 0; batgraph = 0; bat_msg[0] = 0; bw_lastn = 0; }
-                    else if (tab == 0 && r == 3) { page = P_STARTUP; stsub = 0; stsel = 0; st_msg[0] = 0; st_refresh(); }
-                    else if (tab == 0 && r == 4) { page = P_SERVICES; svsel = 0; sv_msg[0] = 0; sv_last = 0; }   /* il risultato di prima, se c'e', resta a schermo e si aggiorna */
+                    else if (tab == 0 && r == 3) { page = P_SENSORS; sn_enter(); }
+                    else if (tab == 0 && r == 4) { page = P_STARTUP; stsub = 0; stsel = 0; st_msg[0] = 0; st_refresh(); }
+                    else if (tab == 0 && r == 5) { page = P_SERVICES; sn_status(); sn_last = SDL_GetTicks(); svsel = 0; sv_msg[0] = 0; sv_last = 0; }   /* il risultato di prima, se c'e', resta a schermo e si aggiorna */
                     else if (tab == 0) page = P_ABOUT;
                     else if (tab == 1 && r == 0) { page = P_AUDIO; audiosel = 0; audio_open(); }
                     else if (tab == 1 && r == 1) { page = P_SCREEN; pattern = 0; screen_t0 = scr_t_adv = SDL_GetTicks(); scr_nh = 0; scr_bi = NPATTERNS; }
+                    else if (tab == 1 && r == 3) { page = P_BENCH; bench_view = 0; bench_sel = 0; bn.err[0] = 0; bench_load(); }
                     else if (tab == 1) { page = P_BUTTONS; memset(pressed, 0, sizeof pressed); last[0] = 0; hat = 0; }
                     else if (r == 0) { dtbmode = 0; dtb_load(); page = P_DTB; }
                     else { dtbmode = 1; board_load(); page = P_DTB; }
@@ -2248,6 +2278,7 @@ int main(int argc, char **argv) {
         if (memcmp(&now, &prev, sizeof now)) { prev = now; draw(sel); }
     }
 quit:
+    if (bn_th) { bench_cancel(); SDL_WaitThread(bn_th, NULL); bn_th = NULL; }
     audio_close();
     led_restore();
 #ifdef __linux__
