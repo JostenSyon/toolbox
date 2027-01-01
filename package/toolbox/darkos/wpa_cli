@@ -1,0 +1,54 @@
+#!/bin/sh
+# Toolbox su dArkOSen: wpa_cli non c'e' e il Wi-Fi lo tiene NetworkManager. Solo i comandi che usano i nostri script, stesso formato.
+#   wpa_cli -i IFACE status|scan|scan_results|list_networks|enable_network|select_network ID|signal_poll|roam BSSID|reconnect
+# Prove: WPA_NMCLI (nmcli finto), WPA_PROC (al posto di /proc/net/wireless). Non legge mai le password.
+NM=${WPA_NMCLI:-nmcli}
+PW=${WPA_PROC:-/proc/net/wireless}
+I=wlan0
+[ "$1" = -i ] && { I=$2; shift 2; }
+TAB=$(printf '\t')
+# righe di nmcli -t -> campi separati da TAB (nmcli scrive '\:' e '\\' dentro i valori)
+fields() { awk '{ gsub(/\\\\/, "\001"); gsub(/\\:/, "\002"); gsub(/:/, "\t"); gsub(/\002/, ":"); gsub(/\001/, "\\"); print }'; }
+active() { $NM -t -f UUID,DEVICE connection show --active 2> /dev/null | fields | awk -F'\t' -v i="$I" '$2==i { print $1; exit }'; }
+# profili Wi-Fi in un ordine fisso (nmcli mette prima quello attivo: l'indice cambierebbe a ogni cambio di rete)
+profiles() { $NM -t -f UUID,TYPE connection show 2> /dev/null | fields | awk -F'\t' '$2=="802-11-wireless" { print $1 }' | LC_ALL=C sort; }
+ssid_of() { $NM -e no -g 802-11-wireless.ssid connection show uuid "$1" 2> /dev/null; }
+uuid_at() { case "$1" in '' | *[!0-9]*) return 1 ;; esac; profiles | sed -n "$(($1 + 1))p"; }
+up() { if $NM -w 20 connection up uuid "$@" > /dev/null 2>&1; then echo OK; else echo FAIL; return 1; fi; }
+level() { awk -v i="$I:" '$1==i { sub(/\.$/, "", $4); print $4; exit }' "$PW" 2> /dev/null; }
+
+case "$1" in
+  status)
+    u=$(active); [ -n "$u" ] || { echo "wpa_state=DISCONNECTED"; exit 0; }
+    echo "wpa_state=COMPLETED"
+    line=$($NM -t -f IN-USE,BSSID,FREQ,SSID device wifi list ifname "$I" --rescan no 2> /dev/null | fields | awk -F'\t' '$1=="*" { print; exit }')
+    s=
+    if [ -n "$line" ]; then
+      echo "bssid=$(echo "$line" | cut -f2 | tr 'A-F' 'a-f')"
+      echo "freq=$(echo "$line" | cut -f3 | cut -d' ' -f1)"
+      s=$(echo "$line" | cut -f4-)
+    fi
+    [ -n "$s" ] || s=$(ssid_of "$u")
+    printf 'ssid=%s\n' "$s"
+    n=0; for p in $(profiles); do [ "$p" = "$u" ] && { echo "id=$n"; break; }; n=$((n + 1)); done
+    ip=$($NM -g IP4.ADDRESS device show "$I" 2> /dev/null | head -1); [ -n "$ip" ] && echo "ip_address=${ip%%/*}" ;;
+  scan) $NM device wifi rescan ifname "$I" > /dev/null 2>&1; echo OK ;;
+  scan_results)
+    echo "bssid / frequency / signal level / flags / ssid"
+    # nmcli da' la qualita' 0..100; NetworkManager la calcola da -100..-40 dBm (controllato sulla console: 37 = -78 dBm)
+    $NM -t -f BSSID,FREQ,SIGNAL,SSID device wifi list ifname "$I" --rescan no 2> /dev/null | fields |
+      awk -F'\t' 'NF>=3 { split($2, f, " "); printf "%s\t%s\t%d\t[ESS]\t%s\n", tolower($1), f[1], int($3 * 6 / 10) - 100, $4 }' ;;
+  list_networks)
+    u=$(active); n=0
+    echo "network id / ssid / bssid / flags"
+    for p in $(profiles); do
+      fl=; [ "$p" = "$u" ] && fl="[CURRENT]"
+      printf '%s\t%s\tany\t%s\n' "$n" "$(ssid_of "$p")" "$fl"; n=$((n + 1))
+    done ;;
+  enable_network) echo OK ;;
+  select_network) u=$(uuid_at "$2"); [ -n "$u" ] || { echo FAIL; exit 1; }; up "$u" ifname "$I" ;;
+  signal_poll) [ -n "$(active)" ] || exit 1; l=$(level); case "$l" in -[0-9]*) echo "RSSI=$l" ;; *) exit 1 ;; esac ;;
+  roam) u=$(active); [ -n "$u" ] && [ -n "$2" ] || { echo FAIL; exit 1; }; up "$u" ifname "$I" ap "$(echo "$2" | tr 'a-f' 'A-F')" ;;
+  reconnect) u=$(active); if [ -n "$u" ]; then up "$u" ifname "$I"; else if $NM -w 20 device connect "$I" > /dev/null 2>&1; then echo OK; else echo FAIL; exit 1; fi; fi ;;
+  *) echo "UNKNOWN COMMAND" >&2; exit 2 ;;
+esac

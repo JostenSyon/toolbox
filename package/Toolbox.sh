@@ -9,6 +9,7 @@ if [ ! -d /mnt/SDCARD/ZyperOS ] && [ -d /roms ] && [ -r /opt/inttools/gamecontro
   if [ "$(id -u)" -ne 0 ] && command -v sudo > /dev/null 2>&1; then exec sudo -- "$0" "$@"; fi
   chmod 755 "$D/toolbox-ui" 2>/dev/null
   export SDL_GAMECONTROLLERCONFIG_FILE=/opt/inttools/gamecontrollerdb.txt R36S_PAD=1 PYTHONDONTWRITEBYTECODE=1 TOOLBOX_OS=darkos USERDATA_PATH="$D/data"
+  chmod 755 "$D/darkos/wpa_cli" 2>/dev/null; export PATH="$D/darkos:$PATH"   # dArkOSen non ha wpa_cli: ce n'e' uno che parla con NetworkManager
   [ -w /dev/tty1 ] && printf "\033c" > /dev/tty1
   for DRV in "${SDL_VIDEODRIVER:-kmsdrm}" "-"; do
     if [ "$DRV" = "-" ]; then unset SDL_VIDEODRIVER; else export SDL_VIDEODRIVER="$DRV"; fi

@@ -16,6 +16,8 @@ CONF=$D/roam.conf
 LOG=$D/roam.log
 PID=${WR_PID:-/tmp/toolbox-wifiroam.pid}
 HOOK=$USERDATA_PATH/boot-hook.sh
+UNIT=toolbox-wifi-roam.service
+darkos() { [ "$TOOLBOX_OS" = darkos ]; }
 
 running() { p=$(cat "$PID" 2> /dev/null); [ -n "$p" ] && kill -0 "$p" 2> /dev/null && { [ ! -r "/proc/$p/cmdline" ] || grep -q wifi-roam "/proc/$p/cmdline"; }; }
 stop() { running && kill "$(cat "$PID")" 2> /dev/null; rm -f "$PID"; }
@@ -83,29 +85,37 @@ start() {
   [ -f "$CTL" ] || return 1
   running && return 0
   : > "$ON"
+  if darkos; then unit_start; return; fi
   if command -v setsid > /dev/null 2>&1; then setsid sh "$CTL" run > /dev/null 2>&1 < /dev/null &
   else nohup sh "$CTL" run > /dev/null 2>&1 < /dev/null & fi
   echo $! > "$PID"
 }
+darkos && [ -f "$APP/darkos/unit.sh" ] && . "$APP/darkos/unit.sh"
 case "$1" in
   status)
     [ -f "$CTL" ] && echo "installed=yes" || echo "installed=no"
     running && echo "running=yes" || echo "running=no"; echo "dir=$D"; exit 0 ;;
-  run) loop ;;
+  run) darkos && echo $$ > "$PID"; loop ;;
   start) start || { echo "the roam service did not start"; exit 1; } ;;
-  stop) stop ;;
+  stop) darkos && unit_stop; stop ;;
   boot) [ -f "$ON" ] && start; exit 0 ;;
   install)
     mkdir -p "$D"
     stop
     cp "$APP/wifi-roam.sh" "$CTL.new" && chmod 755 "$CTL.new" && mv "$CTL.new" "$CTL" || { rm -f "$CTL.new"; echo "could not copy the roam files"; exit 1; }
     boot=ok
+    if darkos; then
+      unit_write "Toolbox Wi-Fi roam" > /dev/null 2>&1 || boot=no
+      start || { echo "the roam service did not start"; exit 1; }
+      echo "installed boot=$boot"; exit 0
+    fi
     [ -f "$HOOK" ] || { mkdir -p "$USERDATA_PATH"; cp "$APP/battery/boot-hook.sh" "$HOOK.new" && chmod 755 "$HOOK.new" && mv "$HOOK.new" "$HOOK"; }
     { printf '#!/bin/sh\n# Toolbox: Wi-Fi roam\n'; printf 'D=${USERDATA_PATH:-%s}\n' "$USERDATA_PATH"; printf '[ -f "$D/toolbox-wifi-roam/wifi-roam.sh" ] && sh "$D/toolbox-wifi-roam/wifi-roam.sh" boot\n'; } > "$D/boot-d.sh"
     sh "$HOOK" add toolbox-wifi-roam "$D/boot-d.sh" > /dev/null 2>&1 || boot=no; rm -f "$D/boot-d.sh"
     start || { echo "the roam service did not start"; exit 1; }
     echo "installed boot=$boot" ;;
   remove)
+    darkos && { unit_stop; unit_remove; }
     stop
     sh "$HOOK" remove toolbox-wifi-roam > /dev/null 2>&1
     rm -f "$CTL" "$ON"

@@ -167,7 +167,7 @@ static int page = P_MENU, pattern = 0;
 static int on_darkos = 0;   /* TOOLBOX_OS=darkos (Toolbox.sh): le funzioni legate a ZyperOS restano in grigio */
 #define ONLY_ZY "Only on ZyperOS for now"
 /* righe del menu che senza ZyperOS non si aprono: Sensors, About e tutta la scheda Test restano */
-static int os_locked(int t, int r) { return on_darkos && (t == 2 || (t == 0 && r != 4 && r != 7)); }
+static int os_locked(int t, int r) { return on_darkos && (t == 2 || (t == 0 && r != 1 && r != 4 && r != 7)); }
 static int fqsel = 0; static char fq_msg[96];
 #define NPATTERNS 9
 static int pressed[32], nbuttons = 0, hat = 0, axis_dir[8], axis_val[8];
@@ -1014,12 +1014,17 @@ static int list_panel(const char *title, int n, const char **lab, const char **v
                     int y0 = yc + gh / 2 - gh * (list_spark[k - 1] - mn) / (mx - mn), y1 = yc + gh / 2 - gh * (list_spark[k] - mn) / (mx - mn);
                     SDL_RenderDrawLine(R, x0, y0, x1, y1); SDL_RenderDrawLine(R, x0, y0 + 1, x1, y1 + 1); SDL_RenderDrawLine(R, x0, y0 - 1, x1, y1 - 1); } } }
         if (!val[i][0]) continue;
-        const char *after = list_dots && list_dots[i] && val[i][0] == '<' ? strstr(val[i], ">  ") : NULL;
-        if (tw <= maxw && after) {   /* "< scelta >  stato": il pallino sta accanto allo stato, non prima della scelta */
-            const char *st = after + 3; char head[40]; snprintf(head, sizeof head, "%.*s", (int)(after - val[i]) + 1, val[i]);
-            int sw = 0; TTF_SizeUTF8(F_MENU, st, &sw, NULL);
-            text(F_MENU, st, vr, yc, vc, 2); rrect(vr - sw - 24, yc - 5, 10, 10, 5, list_dots[i] == 1 ? (Col){46, 190, 120} : list_dots[i] == 2 ? (Col){220, 70, 60} : (Col){150, 150, 150}, 255);
-            text(F_MENU, head, vr - sw - 36, yc, vc, 2);
+        const char *after = list_dots && val[i][0] == '<' ? strstr(val[i], ">  ") : NULL;   /* anche senza pallino (non installato) */
+        int sw = 0, hw = 0; char head[40] = ""; TTF_Font *hf = F_MENU;
+        if (after) {   /* "< scelta >  stato": il pallino sta accanto allo stato; con un font largo (DejaVu) la scelta si rimpicciolisce */
+            snprintf(head, sizeof head, "%.*s", (int)(after - val[i]) + 1, val[i]);
+            TTF_SizeUTF8(F_MENU, after + 3, &sw, NULL); TTF_SizeUTF8(hf, head, &hw, NULL);
+            if (hw + 36 + sw > maxw) { hf = F_ROW; TTF_SizeUTF8(hf, head, &hw, NULL); }
+            if (hw + 36 + sw > cw - lw - 12) { hf = F_SMALL; TTF_SizeUTF8(hf, head, &hw, NULL); }
+        }
+        if (after && hw + 36 + sw <= cw - lw - 12) {   /* qui lo spazio dopo l'etichetta puo' stringersi fino a 12 px */
+            text(F_MENU, after + 3, vr, yc, vc, 2); if (list_dots[i]) rrect(vr - sw - 24, yc - 5, 10, 10, 5, list_dots[i] == 1 ? (Col){46, 190, 120} : list_dots[i] == 2 ? (Col){220, 70, 60} : (Col){150, 150, 150}, 255);
+            text(hf, head, vr - sw - 36, yc, vc, 2);
         }
         else if (tw <= maxw) { text(F_MENU, val[i], vr, yc, vc, 2); if (i == list_dot) rrect(vr - tw - 14 - 10, yc - 5, 10, 10, 5, (Col){46, 190, 120}, 255); if (list_dots && list_dots[i]) rrect(vr - tw - 14 - 10, yc - 5, 10, 10, 5, list_dots[i] == 1 ? (Col){46, 190, 120} : list_dots[i] == 2 ? (Col){220, 70, 60} : (Col){150, 150, 150}, 255); }
         else if (!foc) {
@@ -1457,6 +1462,13 @@ static void sv_mask(void) {   /* durante il riavvio e per ~5 s dopo: "Restarting
 }
 /* ---- Wi-Fi: come Bluetooth, le righe di stato; A su una riga ne mostra il dettaglio in calce ---- */
 static int wfsel;
+/* l'hint di roam e watch: prima i tasti, dopo 1 s fermi sulla riga il testo che dice cosa fa */
+static int wf_hint_on(void) {
+    static int row = -1; static Uint32 t0 = 0; Uint32 n = SDL_GetTicks();
+    int r = page == P_WIFI && !wf_scan_on && (wfsel == 6 || wfsel == 7) ? wfsel : -1;
+    if (r != row || wf_msg[0] || aprog > 0) { row = r; t0 = n; }
+    return r >= 0 && n - t0 >= 1000;
+}
 static void draw_wifi(void) {
     static int wftop = 0, nftop = 0; int bottom = 0;
     if (wf_scan_on) {   /* elenco dello scan: una riga per BSSID, anche stesso SSID (i nodi mesh) */
@@ -1481,19 +1493,29 @@ static void draw_wifi(void) {
         if (svs.wifi == 2) { int pct = svs.wifidbm <= -100 ? 0 : svs.wifidbm >= -50 ? 100 : (svs.wifidbm + 100) * 2; snprintf(vwifi, sizeof vwifi, "%d dBm - %d%%", svs.wifidbm, pct); }
         else snprintf(vwifi, sizeof vwifi, "%s", svs.wifi == 1 ? "Not connected" : "Off");
         snprintf(vscanlab, sizeof vscanlab, "%s", sv_state == 1 && sv_kind == 2 ? "Scanning..." : wfn ? "A to rescan" : "A to scan");
-        snprintf(vroam, sizeof vroam, "< %d dBm >  %s", svs.roamthr, svs.roam == 2 ? "Running" : svs.roam == 1 ? "Stopped" : "Not installed");
+        if (svs.roam) snprintf(vroam, sizeof vroam, "< %d >  %s", svs.roamthr, svs.roam == 2 ? "Running" : "Stopped");
+        else snprintf(vroam, sizeof vroam, "Not installed");   /* la soglia si vede (e si cambia) solo a roam installato */
         snprintf(vwatch, sizeof vwatch, "%s", svs.watch == 2 ? "Running" : svs.watch == 1 ? "Stopped" : "Not installed");
         dim[2] = !svs.wifimod[0];
     }
+    { int job = sv_state == 1 && sv_kind == 1 ? sv_which : sv_pend;   /* accensione o spegnimento in corso: lo dice la riga */
+      if (job == 6) snprintf(vroam, sizeof vroam, "%s", svs.roam ? "Turning off..." : "Installing...");
+      if (job == 7) snprintf(vwatch, sizeof vwatch, "%s", svs.watch ? "Turning off..." : "Installing..."); }
     val[0] = vmod; val[1] = vkern; val[2] = vdrv; val[3] = vsvc; val[4] = vwifi; val[5] = vscanlab; val[6] = vroam; val[7] = vwatch;
-    list_ha = "Select"; list_hb = "Back"; list_f1 = wf_msg[0] ? wf_msg : (wfsel == 7 && svs.watchlog[0] ? svs.watchlog : NULL); list_f2 = NULL; list_keep = 0;   /* come Bluetooth: messaggio centrato al posto dei glifi, via al tasto successivo; sulla riga watch, l'ultima riga di log */
+    list_ha = "Select"; list_hb = "Back"; static char h2[64]; list_f1 = NULL; list_f2 = NULL; list_keep = 0;
+    int hon = wf_hint_on();
+    if (hon && wfsel == 6) { snprintf(h2, sizeof h2, "when the signal drops below %d dBm.", svs.roamthr); list_f1 = "Switches to a stronger known network"; list_f2 = h2; }
+    if (hon && wfsel == 7) { list_f1 = "Reconnects if the router stops answering."; list_f2 = svs.watchlog[0] ? svs.watchlog : NULL; }
+    if (wf_msg[0]) { static char m1[128]; const char *nl = strchr(wf_msg, '\n');
+        if (nl) { snprintf(m1, sizeof m1, "%.*s", (int)(nl - wf_msg), wf_msg); list_f1 = m1; list_f2 = nl + 1; } else { list_f1 = wf_msg; list_f2 = NULL; } }   /* come Bluetooth: messaggio centrato al posto dei glifi, via al tasto successivo; sulla riga watch, l'ultima riga di log */
     if ((wfsel == 6 || wfsel == 7) && aprog > 0) { list_bar = aprog; list_bar_text = (wfsel == 6 ? svs.roam : svs.watch) ? "Hold to turn off" : "Hold to turn on"; }
     else { list_bar = 0; list_bar_red = 0; list_bar_text = NULL; }
     int dots[8] = {0, 0, 0, 0, 0, 0, 0, 0};   /* 1 verde, 2 rosso: Service, roam e watch */
     if (svs.known) { dots[3] = svs.sys[0] ? 1 : 0; dots[6] = svs.roam == 2 ? 1 : svs.roam == 1 ? 2 : 0; dots[7] = svs.watch == 2 ? 1 : svs.watch == 1 ? 2 : 0; }
+    { int job = sv_state == 1 && sv_kind == 1 ? sv_which : sv_pend; if (job == 6) dots[6] = 0; if (job == 7) dots[7] = 0; }
     list_dots = dots;
     list_panel("Wi-Fi", 8, lab, val, dim, wfsel, &wftop, &bottom);
-    list_dots = NULL; list_bar = 0; list_bar_red = 0; list_bar_text = NULL; list_f1 = NULL;
+    list_dots = NULL; list_bar = 0; list_bar_red = 0; list_bar_text = NULL; list_f1 = list_f2 = NULL;
 }
 static void wifi_key_msg(void) {   /* dettaglio della riga scelta, come i messaggi della pagina Bluetooth */
     if (!svs.known) { snprintf(wf_msg, sizeof wf_msg, "Checking..."); return; }
@@ -1509,7 +1531,7 @@ static void wifi_key_msg(void) {   /* dettaglio della riga scelta, come i messag
     case 3: snprintf(wf_msg, sizeof wf_msg, "%s", svs.sys[0] ? "wpa_supplicant is running." : "wpa_supplicant is not running."); if (svs.sys[0] && svs.wifipid[0]) snprintf(wf_msg, sizeof wf_msg, "wpa_supplicant is running (pid %s).", svs.wifipid); break;
     default:
         if (svs.wifi == 2) snprintf(wf_msg, sizeof wf_msg, "Connected: %s (%s), %d MHz, %s.", svs.wifissid[0] ? svs.wifissid : "?", svs.wifibssid[0] ? svs.wifibssid : "?", svs.wififreq, svs.wifiip[0] ? svs.wifiip : "no address yet");
-        else snprintf(wf_msg, sizeof wf_msg, "%s", svs.wifi == 1 ? "Wi-Fi is on but not joined to a network." : "Wi-Fi is off in ZyperOS.");
+        else snprintf(wf_msg, sizeof wf_msg, "%s", svs.wifi == 1 ? "Wi-Fi is on but not joined to a network." : on_darkos ? "Wi-Fi is off." : "Wi-Fi is off in ZyperOS.");
     }
 }
 
@@ -2205,7 +2227,7 @@ int main(int argc, char **argv) {
         if (bprog > 100) bprog = 100;
         if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
         if (page == P_KDL) { drv_poll(); if (k_ver != 0) { btver += k_ver; k_ver = 0; } }
-        sv_refresh_poll(); bw_poll(); rp_poll(); scr_tick(); if (bench_poll()) btver++; { static int demo = 0; if (bench_demo_on() != demo) { demo = !demo; SDL_GL_SetSwapInterval(demo ? 0 : 1); btver++; } if (demo) draw(tsel[1]); } if (sn_poll()) btver++;
+        sv_refresh_poll(); bw_poll(); rp_poll(); scr_tick(); if (bench_poll()) btver++; { static int demo = 0; if (bench_demo_on() != demo) { demo = !demo; SDL_GL_SetSwapInterval(demo ? 0 : 1); btver++; } if (demo) draw(tsel[1]); } if (sn_poll()) btver++; { static int hon = 0; int v = wf_hint_on(); if (v != hon) { hon = v; btver++; } }
         if (page == P_BT) { bt_run_poll(); if (bt_need_anim) btver++; }
         if (list_moving) btver++;   /* la placca scivola: ridisegna finche' si muove */
         if (!got) {
@@ -2337,15 +2359,15 @@ int main(int argc, char **argv) {
                     if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 1; wf_msg[0] = 0; }
                     if (k == SDLK_UP) { wfsel = (wfsel + 7) % 8; wf_msg[0] = 0; }
                     if (k == SDLK_DOWN) { wfsel = (wfsel + 1) % 8; wf_msg[0] = 0; }
-                    if ((k == SDLK_LEFT || k == SDLK_RIGHT) && wfsel == 6 && !svfake) { svs.roamthr += k == SDLK_RIGHT ? 2 : -2; if (svs.roamthr < -90) svs.roamthr = -90; if (svs.roamthr > -65) svs.roamthr = -65; thr_pend = svs.roamthr; wf_msg[0] = 0; }
+                    if ((k == SDLK_LEFT || k == SDLK_RIGHT) && wfsel == 6 && svs.roam && !svfake) { svs.roamthr += k == SDLK_RIGHT ? 2 : -2; if (svs.roamthr < -90) svs.roamthr = -90; if (svs.roamthr > -65) svs.roamthr = -65; thr_pend = svs.roamthr; wf_msg[0] = 0; }
                     if (k == SDLK_RETURN && !e.key.repeat) {
                         if (wfsel == 5) { if (sv_state == 0 && !svfake) { sv_start("wifiscan", 2); snprintf(wf_msg, sizeof wf_msg, "Scanning..."); } }
                         else if (wfsel == 6) {
-                            snprintf(wf_msg, sizeof wf_msg, "%s", svs.roam == 2 ? "Wi-Fi roam is on. Hold A to turn it off." : svs.roam == 1 ? "Installed but not running. Hold A to turn it off." : "Not installed. Hold A to install it.");
+                            snprintf(wf_msg, sizeof wf_msg, "%s", svs.roam == 2 ? "Switches to a stronger known network.\nHold A to turn it off." : svs.roam == 1 ? "Installed but not running.\nHold A to turn it off." : "Switches to a stronger known network.\nHold A to install it.");
                             if (!svfake) adown = SDL_GetTicks();
                         }
                         else if (wfsel == 7) {
-                            snprintf(wf_msg, sizeof wf_msg, "%s", svs.watch == 2 ? "Watch is on. Hold A to turn it off." : svs.watch == 1 ? "Installed but not running. Hold A to turn it off." : "Not installed. Hold A to install it.");
+                            snprintf(wf_msg, sizeof wf_msg, "%s", svs.watch == 2 ? "Reconnects if the router stops answering.\nHold A to turn it off." : svs.watch == 1 ? "Installed but not running.\nHold A to turn it off." : "Reconnects if the router stops answering.\nHold A to install it.");
                             if (!svfake) adown = SDL_GetTicks();
                         }
                         else wifi_key_msg();

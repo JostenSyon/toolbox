@@ -22,6 +22,8 @@ entries.append(("toolbox/wifi-watch.sh", "package/toolbox/wifi-watch.sh", 0o755)
 entries.append(("toolbox/turbo.sh", "package/toolbox/turbo.sh", 0o755))
 entries.append(("toolbox/services.sh", "package/toolbox/services.sh", 0o755))
 entries.append(("toolbox/startup.sh", "package/toolbox/startup.sh", 0o755))
+for f in ("wpa_cli", "unit.sh"):   # solo dArkOSen
+    entries.append(("toolbox/darkos/" + f, "package/toolbox/darkos/" + f, 0o755))
 entries.append(("toolbox/bt/bt.sh", "package/toolbox/bt/bt.sh", 0o755))
 entries.append(("toolbox/bt/kernel.sha256", "package/toolbox/bt/kernel.sha256", 0o644))
 entries.append(("toolbox/bt/kcheck.py", "package/toolbox/bt/kcheck.py", 0o644))
