@@ -31,6 +31,20 @@ case " $LEVELS " in *" ${FAST:-x} "*) ;; *) FAST=1416000 ;; esac
 POL=$(dirname "$BOOST")/policy0
 BASE=$D/base
 UNIT=toolbox-turbo.service
+# GPU (solo dArkOS): 520 e' il limite del sistema; 600 sta gia' nel device tree. Si alza solo col Turbo acceso.
+GPU=${TB_GPU:-/sys/class/devfreq/ff400000.gpu}
+GBASE=$D/gpubase
+GFAST=$(cat "$D/gpu" 2> /dev/null)
+[ "$GFAST" = 600000000 ] || GFAST=
+gpuset() {   # 1 = turbo, 0 = pausa per il caldo, off = il limite di prima
+  g=$(cat "$GBASE" 2> /dev/null); [ -n "$g" ] && [ -w "$GPU/max_freq" ] || return 0
+  case $1 in
+    1) v=$g; [ -n "$GFAST" ] && [ "$GFAST" -gt "$g" ] && v=$GFAST ;;
+    0) v=$g; [ "$v" -gt 520000000 ] && v=520000000 ;;
+    *) v=$g ;;
+  esac
+  echo "$v" > "$GPU/max_freq"
+}
 darkos() { [ "$TOOLBOX_OS" = darkos ]; }
 can() {
   darkos || { [ -w "$BOOST" ]; return; }
@@ -41,6 +55,7 @@ running() { p=$(cat "$PID" 2> /dev/null); [ -n "$p" ] && kill -0 "$p" 2> /dev/nu
 boost() {
   if darkos; then
     can || return 0
+    gpuset "$1"
     # 1 = turbo, 0 = pausa per il caldo (mai sopra 1296), off = si rimette il limite di prima
     b=$(cat "$BASE" 2> /dev/null)
     case $1 in
@@ -71,7 +86,7 @@ deg() { t=$(cat "$TEMP" 2> /dev/null); case "$t" in [0-9]*) echo $((t / 1000)) ;
 loop() {
   [ "$1" = boot ] && sleep "$BOOT_WAIT"
   # all'accensione il limite e' quello del sistema: e' quello da rimettere
-  [ "$1" = boot ] && darkos && { c=$(cat "$POL/scaling_max_freq" 2> /dev/null); [ "${c:-0}" -gt 0 ] && echo "$c" > "$BASE"; }
+  [ "$1" = boot ] && darkos && { c=$(cat "$POL/scaling_max_freq" 2> /dev/null); [ "${c:-0}" -gt 0 ] && echo "$c" > "$BASE"; c=$(cat "$GPU/max_freq" 2> /dev/null); [ "${c:-0}" -gt 0 ] && echo "$c" > "$GBASE"; }
   state=new
   while [ -f "$ON" ] && [ "$(cat "$PID" 2> /dev/null)" = "$$" ]; do   # una copia sola: se il file del PID e' di un'altra, esce
     t=$(deg)
@@ -112,6 +127,8 @@ case "$1" in
     # il limite di adesso si legge prima di fermare, e solo se il turbo non e' gia' acceso
     c=; darkos && [ ! -f "$ON" ] && c=$(cat "$POL/scaling_max_freq" 2> /dev/null)
     [ "${c:-0}" -gt 0 ] && echo "$c" > "$BASE"
+    # la GPU: anche con un turbo di prima gia' acceso, che non la toccava
+    if darkos && { [ ! -f "$ON" ] || [ ! -f "$GBASE" ]; }; then c=$(cat "$GPU/max_freq" 2> /dev/null); [ "${c:-0}" -gt 0 ] && echo "$c" > "$GBASE"; fi
     stop
     cp "$APP/turbo.sh" "$CTL.new" && chmod 755 "$CTL.new" && mv "$CTL.new" "$CTL" || { rm -f "$CTL.new"; echo "could not copy the turbo files"; exit 1; }
     boot=ok
@@ -132,6 +149,13 @@ case "$1" in
     mkdir -p "$D" && echo "$2" > "$D/level" || exit 1
     [ -f "$ON" ] && { sh "$APP/turbo.sh" install > /dev/null 2>&1 || exit 1; }
     echo "level=$2" ;;
+  gpu)
+    darkos || exit 2
+    case "$2" in 520000000|600000000) ;; *) echo "unknown level"; exit 1 ;; esac
+    grep -qw "$2" "$GPU/available_frequencies" 2> /dev/null || { echo "this kernel has no such speed"; exit 1; }
+    mkdir -p "$D" && echo "$2" > "$D/gpu" || exit 1
+    [ -f "$ON" ] && { sh "$APP/turbo.sh" install > /dev/null 2>&1 || exit 1; }
+    echo "gpu=$2" ;;
   remove)
     stop
     darkos && unit_remove

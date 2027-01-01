@@ -125,6 +125,10 @@ case "$1" in
       [ "$(cat "$P/scaling_max_freq" 2> /dev/null || echo 0)" -ge "$lv" ] && fast=1
       l=; for f in 1416000 1464000 1512000; do grep -qw $f "$P/scaling_available_frequencies" 2> /dev/null && l="$l ${f%000}"; done
       echo "turbolvl=${lv%000}"; echo "turbolvls=${l# }"
+      G=${TB_GPU:-/sys/class/devfreq/ff400000.gpu}
+      if grep -qw 520000000 "$G/available_frequencies" 2> /dev/null && grep -qw 600000000 "$G/available_frequencies"; then
+        gl=$(cat "$TB/gpu" 2> /dev/null); [ "$gl" = 600000000 ] || gl=520000000; echo "gpulvl=${gl%000000}"
+      fi
     else
       has=0; [ -f "$B" ] && has=1; fast=0; [ "$(cat "$B" 2> /dev/null)" = 1 ] && fast=1
     fi
@@ -147,6 +151,8 @@ case "$1" in
     esac ;;
   turbo-level)
     sh "$APP/turbo.sh" level "$2" > /dev/null 2>&1 || exit 3; printf 'Turbo boost up to %s MHz.\n' "${2%000}" ;;
+  turbo-gpu)
+    sh "$APP/turbo.sh" gpu "$2" > /dev/null 2>&1 || exit 3; printf 'GPU up to %s MHz.\n' "${2%000000}" ;;
   turbo-toggle)
     if [ -f "$USERDATA_PATH/toolbox-turbo/on" ]; then sh "$APP/turbo.sh" remove > /dev/null 2>&1 || exit 3; printf 'Turbo boost off.\nNormal CPU speed again.\n'
     else sh "$APP/turbo.sh" install > /dev/null 2>&1 || exit 3; printf 'Turbo boost on.\nIt starts with the console.\n'; fi ;;
