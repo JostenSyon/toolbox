@@ -66,6 +66,7 @@ static SDL_Keycode pad_button_key(int b) {
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return SDLK_PAGEDOWN;
     case SDL_CONTROLLER_BUTTON_START: return SDLK_F1;
     case SDL_CONTROLLER_BUTTON_X: return SDLK_x;   /* About: Device report (tenuto) */
+    case SDL_CONTROLLER_BUTTON_Y: return SDLK_y;
     default: return 0;
     }
 }

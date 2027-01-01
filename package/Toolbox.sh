@@ -3,6 +3,22 @@
 # Prove di LED, audio, schermo e tasti; cambio di schermo e board della console (r36s-boot.txt, con copia di sicurezza).
 HERE="$(cd "$(dirname "$0")" && pwd)"
 D="$HERE/toolbox"
+# dArkOSen / dArkOS (fase 1): prove di audio, schermo e tasti, Benchmark, Sensors e About; il resto dell'app resta in grigio.
+# Nessun gancio all'avvio, nessuna scrittura su /mnt/SDCARD. Si rilancia con sudo, come fa ZMigrate.
+if [ ! -d /mnt/SDCARD/ZyperOS ] && [ -d /roms ] && [ -r /opt/inttools/gamecontrollerdb.txt ]; then
+  if [ "$(id -u)" -ne 0 ] && command -v sudo > /dev/null 2>&1; then exec sudo -- "$0" "$@"; fi
+  chmod 755 "$D/toolbox-ui" 2>/dev/null
+  export SDL_GAMECONTROLLERCONFIG_FILE=/opt/inttools/gamecontrollerdb.txt R36S_PAD=1 PYTHONDONTWRITEBYTECODE=1 TOOLBOX_OS=darkos USERDATA_PATH="$D/data"
+  [ -w /dev/tty1 ] && printf "\033c" > /dev/tty1
+  for DRV in "${SDL_VIDEODRIVER:-kmsdrm}" "-"; do
+    if [ "$DRV" = "-" ]; then unset SDL_VIDEODRIVER; else export SDL_VIDEODRIVER="$DRV"; fi
+    "$D/toolbox-ui" "$D" < /dev/null > "$D/ui.log" 2>&1
+    RC=$?
+    [ "$RC" = 3 ] || break
+  done
+  [ -w /dev/tty1 ] && printf "\033c" > /dev/tty1
+  exit 0
+fi
 if [ ! -d /mnt/SDCARD/ZyperOS ]; then
   [ -w /dev/tty1 ] && { printf "\033c\n  Toolbox needs ZyperOS.\n" > /dev/tty1; sleep 3; printf "\033c" > /dev/tty1; }   # la Brick no tiene terminal
   exit 0

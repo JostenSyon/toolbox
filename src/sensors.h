@@ -13,10 +13,10 @@ static int sn_script(const char *act, char *out, int n) {
     FILE *f = popen(cmd, "r"); if (!f) return -1;
     size_t k = fread(out, 1, n - 1, f); out[k] = 0; int r = pclose(f); return r == -1 ? -1 : (r >> 8) & 255;
 }
-static int sn_has_log = 0;
+static int sn_has_log = 0, sn_debug = 0;   /* debug: lettura ogni 5 s in debug.csv, stesso servizio */
 static void sn_status(void) {   /* all'ingresso e dopo un cambio: chiede allo script, che dice anche dove sta il registro */
-    char o[500]; if (sn_script("status", o, sizeof o) != 0) { sn_inst = sn_run = 0; return; }
-    sn_inst = strstr(o, "installed=yes") != NULL; sn_run = strstr(o, "running=yes") != NULL;
+    char o[500]; if (sn_script("status", o, sizeof o) != 0) { sn_inst = sn_run = sn_debug = 0; return; }
+    sn_inst = strstr(o, "installed=yes") != NULL; sn_run = strstr(o, "running=yes") != NULL; sn_debug = strstr(o, "debug=yes") != NULL;
     char *d = strstr(o, "dir="); if (d) { snprintf(sn_dir, sizeof sn_dir, "%s", d + 4); char *nl = strchr(sn_dir, '\n'); if (nl) *nl = 0; }
 }
 static void sn_check(void) {   /* mentre la pagina e' aperta: solo file, senza lanciare uno script (farebbe scattare l'interfaccia) */
@@ -32,6 +32,12 @@ static void sn_action(void) {   /* dopo A tenuto */
     if (rc == 0) snprintf(sn_msg, sizeof sn_msg, sn_ask == 2 ? "Turned off. The data stays." : strstr(o, "boot=no") ? "Running, but not at startup." : "Installed. It starts with the console.");
     else snprintf(sn_msg, sizeof sn_msg, "%s", o);
     sn_ask = 0; sn_status();
+}
+static void sn_toggle_debug(void) {
+    char o[200]; int rc = sn_script(sn_debug ? "debug off" : "debug on", o, sizeof o); char *nl = strchr(o, '\n'); if (nl) *nl = 0;
+    sn_status();
+    if (rc != 0) snprintf(sn_msg, sizeof sn_msg, "%s", o);
+    else snprintf(sn_msg, sizeof sn_msg, sn_debug ? "Saved in debug.csv, last 24 hours." : "Back to one reading a minute.");
 }
 static int sn_temp_of(const char *kind) {   /* gradi, -1 se la console non ha quella zona */
     for (int i = 0; i < 8; i++) {
@@ -70,7 +76,7 @@ static void sn_load_battery(void) {
     }
 }
 static void sn_load(void) {   /* le righe del registro che stanno nell'intervallo scelto */
-    sn_load_battery(); if (sn_view == 2 && sn_bn < 2) sn_view = 0;
+    sn_load_battery(); if (sn_view >= 2 && sn_bn < 2) sn_view = 0;
     char p[340], line[100]; snprintf(p, sizeof p, "%s/thermals.csv", sn_dir); sn_n = 0; sn_lo = 200; sn_hi = 0;
     FILE *f = fopen(p, "r"); if (!f) return;
     long now = (long)time(NULL); int span = SN_SEC[sn_range];
@@ -90,24 +96,6 @@ static int sn_poll(void) {   /* dal ciclo principale: ogni 2 s valori e stato nu
     return 1;
 }
 
-#define C_CHG ((Col){52, 199, 89})   /* il verde della carica: fisso, non cambia con il colore del tema */
-static void sn_bolt(int cx, int cy, Col c) {   /* la sagoma classica del fulmine, alta 26, riempita riga per riga */
-    static const float P[6][2] = {{3, -13}, {-9, 3}, {-1, 3}, {-3, 13}, {9, -3}, {1, -3}};
-    SDL_SetRenderDrawColor(R, c.r, c.g, c.b, 255);
-    for (int y = -13; y < 13; y++) {
-        float yy = y + .5f, x[6]; int n = 0;
-        for (int i = 0; i < 6; i++) { const float *u = P[i], *v = P[(i + 1) % 6]; if ((u[1] <= yy) != (v[1] <= yy)) x[n++] = u[0] + (v[0] - u[0]) * (yy - u[1]) / (v[1] - u[1]); }
-        if (n == 2) SDL_RenderDrawLine(R, cx + (int)floorf((x[0] < x[1] ? x[0] : x[1]) + .5f), cy + y, cx + (int)floorf((x[0] > x[1] ? x[0] : x[1]) - .5f), cy + y);
-    }
-}
-static void sn_charge_mark(int x0, int x1, int y) {   /* un tratto in carica: barretta arrotondata, col fulmine al centro se ci sta */
-    if (x1 - x0 < 8) x1 = x0 + 8;
-    rrect(x0, y - 4, x1 - x0, 8, 4, C_CHG, 255);   /* cicciotta e tonda, come su iPhone */
-    if (x1 - x0 < 44) return;
-    int cx = (x0 + x1) / 2;
-    for (int dx = -5; dx <= 5; dx++) for (int dy = -2; dy <= 2; dy++) sn_bolt(cx + dx, y + dy, C_PANEL);   /* stacco dalla barretta: senza, la forma si perde */
-    sn_bolt(cx, y, C_CHG);
-}
 /* legenda centrata sopra il grafico: un trattino del colore e dello spessore della linea, poi il nome */
 static void sn_legend(int n, const char **name, const Col *col, const int *thick) {
     int w[4], tot = 0; for (int i = 0; i < n; i++) { TTF_SizeUTF8(F_SMALL, name[i], &w[i], NULL); tot += 24 + 8 + w[i] + (i ? 24 : 0); }
@@ -120,69 +108,68 @@ static void draw_sensors_graph(void) {
     int cx = 320, span = SN_SEC[sn_range];
     if (sn_n < 2) { text(F_MENU, sn_run ? "Loading..." : "No data yet.", cx, 200, C_TEXT, 1); text(F_SMALL, sn_run ? "One point a minute." : "Turn on the log first.", cx, 240, C_SUB, 1); }
     else {
-        int lo = sn_lo / 5 * 5, hi = (sn_hi / 5 + 1) * 5, top = 0;
-        if (hi - lo < 20) hi = lo + 20; if ((hi - lo) % 10) hi += 5;
-        if (sn_view == 1) for (int i = 0; i < sn_n; i++) if (sn_f[i] > top) top = sn_f[i];
+        int lo, hi, top = 0, bot = 0; graph_scale(sn_lo, sn_hi, &lo, &hi);
+        int clk = sn_view == 1 || sn_view == 3, bat = sn_view >= 2 && sn_bn >= 2;   /* vista: 0 temperature, 1 clock, 2 batteria, 3 insieme */
+        if (clk) for (int i = 0; i < sn_n; i++) if (sn_f[i] > 0) { if (sn_f[i] > top) top = sn_f[i]; if (!bot || sn_f[i] < bot) bot = sn_f[i]; }
+        if (top && bot == top) bot = top - 100;
+        graph_bot = top || bat ? CK0 - 14 : GY1;   /* clock e batteria stanno nella fascia in basso, come nel Benchmark */
         {   /* cosa e' cosa: la legenda dice le linee di questa vista, l'intervallo sta nei tasti in basso */
-            static char l2[40]; const char *nm[3] = {"CPU", "GPU", l2}; Col col[3] = {C_TEXT, C_SUB, C_PILL}; int th[3] = {3, 1, 3}, n = 2;
-            if (top) { snprintf(l2, sizeof l2, "Clock, max %d MHz", top); n = 3; }
-            else if (sn_view == 2 && sn_bn) { snprintf(l2, sizeof l2, "Battery %d%%", sn_bpct[sn_bn - 1]); col[2] = C_CHG; n = 3; }
+            static char l2[40], l3[24]; const char *nm[4] = {"CPU", "GPU"}; Col col[4] = {C_TEXT, C_SUB}; int th[4] = {3, 1}, n = 2;
+            if (top) { snprintf(l2, sizeof l2, bat ? "Clock" : "Clock, max %d MHz", top); nm[n] = l2; col[n] = C_PILL; th[n++] = 3; }
+            if (bat) { snprintf(l3, sizeof l3, "Battery %d%%", sn_bpct[sn_bn - 1]); nm[n] = l3; col[n] = C_CHG; th[n++] = 3; }
             sn_legend(n, nm, col, th);
         }
         graph_grid(lo, hi);
-        int fx0 = GX1 - (GX1 - GX0) * sn_age[0] / span;
-        if (fx0 - GX0 > 24) {   /* il registro comincia dopo l'inizio dell'asse: tratteggio e "no data" */
-            int y = graph_y(sn_c[0], lo, hi); graph_dash(GX0, fx0, y);
-            if (fx0 - GX0 > 90) text(F_TINY, "no data", (GX0 + fx0) / 2, y - 14, C_SUB, 1);
+        bench_trip(lo, hi);
+        graph_no_data(graph_ago_x(sn_age[0], span), graph_y(sn_c[0], lo, hi), 0);
+        if (top) {
+            graph_ck_axis(bot, top, !bat);
+            int seen[4] = {top, bot}, ns = 2; for (int i = 0; i < sn_n; i++) graph_ck_level(sn_f[i], bot, top, seen, &ns);
+            for (int i = 1; i < sn_n; i++) if (sn_f[i] > 0 && sn_f[i - 1] > 0 && sn_age[i - 1] - sn_age[i] <= graph_gap_limit(span))
+                bench_line(graph_ago_x(sn_age[i - 1], span), graph_ck_y(sn_f[i - 1], bot, top), graph_ago_x(sn_age[i], span), graph_ck_y(sn_f[i], bot, top), C_PILL, 2);
+        } else if (bat) graph_band();
+        if (bat) {   /* percentuale sulla sua scala 0-100, scritta a sinistra in verde; in carica: barretta col fulmine */
+            text(F_TINY, "100%", GX0 - 10, CK0, C_CHG, 2); text(F_TINY, "0%", GX0 - 10, GY1, C_CHG, 2);
+            for (int i = 1; i < sn_bn; i++) if (sn_bage[i - 1] - sn_bage[i] <= graph_gap_limit(span))
+                bench_line(graph_ago_x(sn_bage[i - 1], span), graph_ck_y(sn_bpct[i - 1], 0, 100), graph_ago_x(sn_bage[i], span), graph_ck_y(sn_bpct[i], 0, 100), C_CHG, 2);
+            graph_charge(sn_bage, sn_bchg, sn_bn, span);
         }
-        int lx = 0, ly = 0, lg = 0, lf = 0;
+        int lx = 0, ly = 0, lg = 0;
         for (int i = 0; i < sn_n; i++) {   /* l'asse x e' il tempo: i buchi (console spenta) restano tratteggiati */
-            int x = GX1 - (GX1 - GX0) * sn_age[i] / span, y = graph_y(sn_c[i], lo, hi), yg = graph_y(sn_g[i], lo, hi), yf = top ? graph_y(sn_f[i], 0, top + 100) : 0;
-            int gap = i && sn_age[i - 1] - sn_age[i] > (span / 120 * 3 > 300 ? span / 120 * 3 : 300);
-            if (i && gap) {
-                int dx = x - lx, dy = y - ly, len = (int)sqrtf((float)(dx * dx + dy * dy)); if (len < 1) len = 1;
-                for (int q = 0; q < len; q += 12) { int q2 = q + 6 < len ? q + 6 : len; bench_line(lx + dx * q / len, ly + dy * q / len, lx + dx * q2 / len, ly + dy * q2 / len, C_TEXT, 3); }
-            } else if (i) {
-                if (top) bench_line(lx, lf, x, yf, C_PILL, 2);
+            int x = graph_ago_x(sn_age[i], span), y = graph_y(sn_c[i], lo, hi), yg = graph_y(sn_g[i], lo, hi);
+            if (i && sn_age[i - 1] - sn_age[i] > graph_gap_limit(span)) graph_gap(lx, ly, x, y);
+            else if (i) {
                 if (sn_g[i] >= 0 && sn_g[i - 1] >= 0) bench_line(lx, lg, x, yg, C_SUB, 1);
                 bench_line(lx, ly, x, y, C_TEXT, 3);
             }
-            lx = x; ly = y; lg = yg; lf = yf;
+            lx = x; ly = y; lg = yg;
         }
-        if (sn_view == 2 && sn_bn) {   /* percentuale sulla sua scala 0-100, scritta a destra in verde; in carica: barretta col fulmine */
-            text(F_TINY, "100%", GX1 + 6, GY0, C_CHG, 0); text(F_TINY, "50%", GX1 + 6, (GY0 + GY1) / 2, C_CHG, 0); text(F_TINY, "0%", GX1 + 6, GY1, C_CHG, 0);
-            int from = -1, to = -1;
-            for (int i = 1; i <= sn_bn; i++) {
-                int gap = i == sn_bn || sn_bage[i - 1] - sn_bage[i] > (span / 120 * 3 > 300 ? span / 120 * 3 : 300);
-                int x0 = GX1 - (GX1 - GX0) * sn_bage[i - 1] / span, x1 = gap ? x0 : GX1 - (GX1 - GX0) * sn_bage[i] / span;
-                if (!gap) bench_line(x0, graph_y(sn_bpct[i - 1], 0, 100), x1, graph_y(sn_bpct[i], 0, 100), C_CHG, 3);
-                if (!gap && sn_bchg[i]) { if (from < 0) from = x0; to = x1; }
-                else if (from >= 0) { sn_charge_mark(from, to, GY1 + 17); from = -1; }
-            }
-        }
-        rrect(lx - 5, ly - 5, 10, 10, 5, C_PILL, 255);
+        graph_dot(lx, ly);
         snprintf(s, sizeof s, "-%d h", span / 3600); text(F_TINY, s, GX0, GY1 + 36, C_SUB, 1); text(F_TINY, "now", GX1, GY1 + 36, C_SUB, 1);
+        graph_bot = GY1;
     }
     int fy = foot_cy(), fx = 105;
-    hint(&fx, fy, "< >", "Time range"); if (sn_n >= 2) hint(&fx, fy, "X", sn_view == 0 ? "CPU clock" : sn_view == 1 && sn_bn >= 2 ? "Battery" : "Hide"); hint(&fx, fy, "B", "Back");
+    hint(&fx, fy, "< >", "Time range"); if (sn_n >= 2) hint(&fx, fy, "X", sn_view == 0 ? "CPU clock" : sn_view == 1 && sn_bn >= 2 ? "Battery" : sn_view == 2 ? "Both" : "Hide"); hint(&fx, fy, "B", "Back");
 }
 
 static void draw_sensors(void) {
     if (sn_graph) { draw_sensors_graph(); return; }
     static int top = 0; int bottom = 0;
-    static char val[6][40]; const char *lab[6] = {"Temperature", "CPU", "GPU", "RAM", "Graph", "Log"}, *vp[6]; int dim[6] = {0}, dots[6] = {0};
+    static char val[7][40]; const char *lab[7] = {"Temperature", "CPU", "GPU", "RAM", "Graph", "Log", "Readings"}, *vp[7]; int dim[7] = {0}, dots[7] = {0};
     const BenchNow *now = bench_now(); int has = sn_has_log;
     if (now->temp < 0) snprintf(val[0], 40, "n/a"); else if (now->gtemp < 0) snprintf(val[0], 40, "%d C", now->temp); else snprintf(val[0], 40, "CPU %d, GPU %d C", now->temp, now->gtemp);
     bench_mhz(val[1], 40, now->cpu); if (now->cpu && now->gov[0]) snprintf(val[1], 40, "%d MHz, %s", now->cpu, now->gov);
     bench_mhz(val[2], 40, now->gpu); bench_mhz(val[3], 40, now->ram); dim[2] = !now->gpu; dim[3] = !now->ram;
     snprintf(val[4], 40, "%s", has ? "Open" : "no data"); dim[4] = !has;
     snprintf(val[5], 40, "%s", !sn_inst ? "Not installed" : sn_run ? "Running" : "Stopped"); dots[5] = !sn_inst ? SV_NONE : sn_run ? SV_GREEN : SV_RED;
-    for (int i = 0; i < 6; i++) vp[i] = val[i];
-    const char *act = sn_sel == 5 ? (sn_inst ? "Turn off" : "Install") : sn_sel == 4 && has ? "Open" : "";
+    snprintf(val[6], 40, "%s", sn_inst && sn_debug ? "Debug, every 5 s" : "Every minute"); dim[6] = !sn_inst;
+    if (on_darkos) dim[5] = dim[6] = 1;
+    for (int i = 0; i < 7; i++) vp[i] = val[i];
+    const char *act = on_darkos && sn_sel >= 5 ? "" : sn_sel == 5 ? (sn_inst ? "Turn off" : "Install") : sn_sel == 4 && has ? "Open" : sn_sel == 6 && sn_inst ? (sn_debug ? "Normal" : "Debug") : "";
     list_keep = 1; list_dots = dots; list_bar = aprog;
     if (sn_ask) { list_f1 = sn_ask == 2 ? "Hold A to turn it off" : "Hold A to install"; list_f2 = "One reading a minute"; list_ha = "Hold"; list_hb = "Cancel"; }
-    else { list_f1 = sn_msg[0] ? sn_msg : NULL; list_f2 = NULL; list_ha = act; list_hb = "Back"; }
-    list_panel("Sensors", 6, lab, vp, dim, sn_sel, &top, &bottom);
+    else { list_f1 = sn_msg[0] ? sn_msg : on_darkos && sn_sel >= 5 ? ONLY_ZY : NULL; list_f2 = NULL; list_ha = act; list_hb = "Back"; }
+    list_panel("Sensors", 7, lab, vp, dim, sn_sel, &top, &bottom);
     list_keep = 0; list_dots = NULL; list_bar = 0; list_f1 = list_f2 = NULL;
 }
 
@@ -194,16 +181,18 @@ static void sensors_key(SDL_Keycode k, int repeat, Uint32 *adown) {
     }
     if (sn_graph) {
         if (k == SDLK_ESCAPE) sn_graph = 0;
-        else if (k == SDLK_x && !repeat) { sn_view = (sn_view + 1) % (sn_bn >= 2 ? 3 : 2); }
+        else if (k == SDLK_x && !repeat) { sn_view = (sn_view + 1) % (sn_bn >= 2 ? 4 : 2); }
         else if (k == SDLK_LEFT || k == SDLK_PAGEUP) { sn_range = (sn_range + 3) % 4; sn_load(); }
         else if (k == SDLK_RIGHT || k == SDLK_PAGEDOWN) { sn_range = (sn_range + 1) % 4; sn_load(); }
         return;
     }
-    if (k == SDLK_UP) { sn_sel = (sn_sel + 5) % 6; sn_msg[0] = 0; }
-    if (k == SDLK_DOWN) { sn_sel = (sn_sel + 1) % 6; sn_msg[0] = 0; }
+    if (k == SDLK_UP) { sn_sel = (sn_sel + 6) % 7; sn_msg[0] = 0; }
+    if (k == SDLK_DOWN) { sn_sel = (sn_sel + 1) % 7; sn_msg[0] = 0; }
     if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 3; sn_msg[0] = 0; }
     if (k == SDLK_RETURN && !repeat) {
         if (sn_sel == 4) { sn_graph = 1; sn_range = 0; sn_view = 0; sn_load(); }
+        else if (on_darkos && sn_sel >= 5) snprintf(sn_msg, sizeof sn_msg, ONLY_ZY);
         else if (sn_sel == 5) { sn_ask = sn_inst ? 2 : 1; *adown = 0; sn_msg[0] = 0; }
+        else if (sn_sel == 6 && sn_inst) sn_toggle_debug();
     }
 }
