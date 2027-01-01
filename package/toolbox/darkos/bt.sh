@@ -84,6 +84,23 @@ route_once() {
     route_to "$m"; echo "bluealsa:DEV=$m,PROFILE=a2dp" > "$SINK.new" && mv "$SINK.new" "$SINK"; return 0; }
   route_back
 }
+# ---- volume: i tasti della console cambiano "Playback" della scheda audio; le cuffie hanno il loro, che qui lo segue
+VCONF=${BT_VCONF:-/run/toolbox-bt-ctl.conf}
+btmix() { [ -f "$VCONF" ] || printf 'ctl.tbbt { type bluealsa }\n' > "$VCONF"; ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:$VCONF amixer -D tbbt "$@" 2> /dev/null; }
+sysvol() { amixer -c 0 sget Playback 2> /dev/null | sed -n 's/.*\[\([0-9]*\)%\].*/\1/p' | head -n 1; }
+vol_sync() {
+  [ -f "$SINK" ] || { LASTVOL=; return 0; }
+  v=$(sysvol); [ -n "$v" ] && [ "$v" != "$LASTVOL" ] || return 0
+  # appena collegate con la console a zero le cuffie restano come sono: non le si azzittisce da soli
+  if [ -n "$LASTVOL" ] || [ "$v" -gt 0 ]; then
+    c=$(btmix scontrols | sed -n "s/^Simple mixer control '\(.* - A2DP\)',.*/\1/p" | head -n 1)
+    [ -n "$c" ] || return 0   # il controllo non c'e' ancora: si riprova
+    btmix -q sset "$c" "$v%"
+  fi
+  LASTVOL=$v
+}
+# la scheda audio avvisa a ogni cambio: le cuffie seguono subito. Un evento vuol dire che qualcuno ha toccato il volume, anche per metterlo a zero.
+vol_watch() { stdbuf -oL amixer -c 0 events 2> /dev/null | while read -r _; do [ -n "$LASTVOL" ] || LASTVOL=-; vol_sync; done; }
 # ricollegamento: nessuna cuffia collegata -> si chiamano le abbinate audio, l'ultima usata per prima
 isaudio() { btctl info "$1" | grep -qE "Icon: audio|Audio Sink"; }
 reconnect() {
@@ -205,7 +222,8 @@ EOF2
     trap 'route_back; exit 0' TERM INT
     # ogni 3 s l'uscita audio; il primo tentativo di ricollegare dopo 6 s, poi ogni 20 s circa
     n=5
-    while :; do route_once; n=$((n + 1)); [ "$n" -ge 7 ] && { n=0; reconnect; route_once; }; sleep 3 & wait $!; done ;;
+    vol_watch &
+    while :; do route_once; n=$((n + 1)); [ "$n" -ge 7 ] && { n=0; reconnect; route_once; }; sleep 3 & wait $!; vol_sync; done ;;   # vol_sync qui: il primo allineamento dopo il collegamento
   reconnect) reconnect ;;
   route-once) route_once ;;
   scan)

@@ -129,6 +129,11 @@ case "$1" in
       if grep -qw 520000000 "$G/available_frequencies" 2> /dev/null && grep -qw 600000000 "$G/available_frequencies"; then
         gl=$(cat "$TB/gpu" 2> /dev/null); [ "$gl" = 600000000 ] || gl=520000000; echo "gpulvl=${gl%000000}"
       fi
+      R=${TB_RAM:-/sys/class/devfreq/dmc}
+      if grep -qw 928000000 "$R/available_frequencies" 2> /dev/null; then
+        rl=$(cat "$TB/ram" 2> /dev/null); [ "$rl" = 928000000 ] || rl=786000000; echo "ramlvl=${rl%000000}"
+      fi
+      [ -f "$APP/darkos/ramoc.sh" ] && sh "$APP/darkos/ramoc.sh" status 2> /dev/null | sed 's/^state=/ramoc=/;s/^bak=/ramocbak=/'
     else
       has=0; [ -f "$B" ] && has=1; fast=0; [ "$(cat "$B" 2> /dev/null)" = 1 ] && fast=1
     fi
@@ -153,6 +158,17 @@ case "$1" in
     sh "$APP/turbo.sh" level "$2" > /dev/null 2>&1 || exit 3; printf 'Turbo boost up to %s MHz.\n' "${2%000}" ;;
   turbo-gpu)
     sh "$APP/turbo.sh" gpu "$2" > /dev/null 2>&1 || exit 3; printf 'GPU up to %s MHz.\n' "${2%000000}" ;;
+  turbo-ram)
+    sh "$APP/turbo.sh" ram "$2" > /dev/null 2>&1 || exit 3; printf 'RAM up to %s MHz.\n' "${2%000000}" ;;
+  ramoc)
+    [ "$TOOLBOX_OS" = darkos ] || exit 2
+    case "$2" in add|remove|restore) ;; *) exit 2 ;; esac
+    out=$(sh "$APP/darkos/ramoc.sh" "$2" 2> /dev/null) || { printf '%s\n' "$out" | tail -n 1; exit 3; }
+    if [ "$2" = restore ]; then   # anche le velocita' scelte in Frequencies tornano quelle di partenza
+      rm -f "$USERDATA_PATH/toolbox-turbo/level" "$USERDATA_PATH/toolbox-turbo/gpu" "$USERDATA_PATH/toolbox-turbo/ram"
+      [ -f "$USERDATA_PATH/toolbox-turbo/on" ] && sh "$APP/turbo.sh" install > /dev/null 2>&1
+    fi
+    echo "Done. Restart the console." ;;
   turbo-toggle)
     if [ -f "$USERDATA_PATH/toolbox-turbo/on" ]; then sh "$APP/turbo.sh" remove > /dev/null 2>&1 || exit 3; printf 'Turbo boost off.\nNormal CPU speed again.\n'
     else sh "$APP/turbo.sh" install > /dev/null 2>&1 || exit 3; printf 'Turbo boost on.\nIt starts with the console.\n'; fi ;;

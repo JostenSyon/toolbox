@@ -45,6 +45,20 @@ puntos() {
       for (b = int(span / bs); b >= 0; b--) if (c[b]) printf "%d,%d,%d,%d\n", sa[b] / c[b], sv[b] / c[b], sp[b] / c[b], (sk[b] * 2 >= c[b]) ? 1 : 0
     }'
 }
+# minuti accesa a batteria dall'ultima carica piena (una riga = un minuto; spenta o in stop non scrive). Piena: attaccata,
+# e Full oppure 99% con poca corriente (il misuratore dice 100% anche a meta' carica). La durata intera si stima solo
+# con almeno il 20% consumato e senza ricariche in mezzo. onmin=-1: nel registro non c'e' una carica piena.
+da_piena() {
+  dir=$(sed -n 's/^DIR=//p' "$UD/registro.conf" 2> /dev/null | tail -1); [ -n "$dir" ] || return 0
+  for f in $(ls "$dir"/registro-*.csv 2> /dev/null | tail -2); do tail -n 4400 "$f" 2> /dev/null; done | awk -F, '
+    $1 ~ /^[0-9][0-9][0-9][0-9]-/ && $4 + 0 > 0 {
+      if ($6 + 0 == 1 && ($2 == "Full" || ($3 + 0 >= 99 && $5 + 0 < 300))) { piena = 1; on = 0; ric = 0; pct = "" }
+      else if (piena && $6 + 0 == 0) { on++; pct = $3 }
+      else if (piena && $5 + 0 > 0) ric = 1 }
+    END { if (!piena) { print "onmin=-1"; exit }
+      print "onmin=" on + 0
+      if (!ric && pct != "" && 100 - pct >= 20) print "lastsmin=" int(on * 100 / (100 - pct)) }'
+}
 case "$1" in
   now)
     B=$(bateria)
@@ -57,6 +71,7 @@ case "$1" in
     [ -r "$B/temp" ] && echo "temp=$(leer "$B/temp")"
     if [ ! -f "$UD/pulso36-registro-sd" ] || [ ! -f "$UD/registro.conf" ]; then echo "log=none"
     elif sh "$UD/pulso36-registro-sd" status > /dev/null 2>&1; then echo "log=running"; else echo "log=off"; fi
+    da_piena
     echo "graphpts=$(puntos 1h | grep -c '^[0-9]')"
     exit 0 ;;
   graph) puntos "${2:-1h}"; exit 0 ;;

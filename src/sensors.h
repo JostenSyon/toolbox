@@ -167,7 +167,7 @@ static void draw_sensors_graph(void) {
 static void draw_sensors(void) {
     if (sn_graph) { draw_sensors_graph(); return; }
     static int top = 0; int bottom = 0;
-    static char val[7][40]; const char *lab[7] = {"Temperature", "CPU", "GPU", "RAM", "Graph", "Log", "Readings"}, *vp[7]; int dim[7] = {0}, dots[7] = {0};
+    static char val[7][40]; const char *lab[7] = {"Temperature", "CPU", "GPU", "RAM", "Graph", "Service", "Readings"}, *vp[7]; int dim[7] = {0}, dots[7] = {0};
     const BenchNow *now = bench_now(); int has = sn_has_log;
     if (now->temp < 0) snprintf(val[0], 40, "n/a"); else if (now->gtemp < 0) snprintf(val[0], 40, "%d C", now->temp); else snprintf(val[0], 40, "CPU %d, GPU %d C", now->temp, now->gtemp);
     bench_mhz(val[1], 40, now->cpu); if (now->cpu && now->gov[0]) snprintf(val[1], 40, "%d MHz, %s", now->cpu, now->gov);
