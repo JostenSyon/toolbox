@@ -4,7 +4,7 @@
 
 [Italiano](README.it.md)
 
-Quick hardware tests, and a way to change the board or the screen of your console **without taking the SD card to a computer**. For handhelds running [ZyperOS](https://zyperos.com).
+Quick hardware tests, and a way to change the board or the screen of your console **without taking the SD card to a computer**. For the R36S running [ZyperOS](https://zyperos.com) or dArkOS / dArkOSen.
 
 The window looks like the rest of ZyperOS: it follows your accent, light/dark theme, background tone and corner style.
 
@@ -21,6 +21,11 @@ The window looks like the rest of ZyperOS: it follows your accent, light/dark th
 | **Audio test** | Soft beeps on the left, the right, both speakers, and a sweep. Low volume, easy on small speakers. |
 | **Screen test** | Solid colours, gradient, colour bars, grid and a 1-pixel checkerboard. They can change by themselves, in order or at random (X), every 0.5, 1, 2, 5, 15 or 30 seconds (Up/Down). |
 | **Buttons test** | D-pad, A/B/X/Y, shoulders, FN, Select/Start and both sticks with their values. Hold B to leave. |
+| **Benchmark** | Quick, standard and extended tests of CPU, memory and graphics, a Game test, temperature graphs and a history of past results. |
+| **Sensors** | Temperatures and speeds live, with a log you can leave running. |
+| **Wi-Fi** | Chip, driver and network, network scan, roaming to the stronger known network and a watchdog that reconnects. |
+| **Frequencies** | Current CPU, GPU and RAM speed (A explains each one) and the Turbo boost service. |
+| **Overclock** | Higher speeds than stock, applied only with **Apply** after a warning. For consoles with an added heatsink only. What is available depends on the system and the console. |
 | **Change panel / board** | Lists the screens and boards your boot settings can use (R36S V21 and V30/V22, R36XX, motor, RGB20S, R46H and the clones). Choices that do not match your console are greyed out. |
 | **Bluetooth** | Installs a Bluetooth driver for the USB chip (Realtek RTL8723BU), connects a headset and sets its sound quality (SBC, AAC, LDAC when the headset supports it). Volume keys control the headset, also inside ports. |
 | **Battery** | Charge, status, voltage, current and power, a voltage or charge graph (1 hour, 12 hours, 24 hours or since the last full charge; gaps where the console was off are dashed), and a switch that records the battery every minute even when the Toolbox is closed (the same log as Pulso 36; the CSV is never deleted). |
@@ -60,9 +65,19 @@ Toolbox edits only the `zy_*` lines of `r36s-boot.txt` on the boot partition.
 
 **From the R36S Store** (recommended): open the store on the console and install *Toolbox*.
 
-**By hand:** download `toolbox-1.4.7.zip` from the [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.4.7), unzip it into `Roms/Ports` on the SD card (you get `Toolbox.sh` and a `toolbox` folder) and refresh the games list.
+**By hand:** download `toolbox-1.5.0.zip` from the [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.5.0). On ZyperOS unzip it into `Roms/Ports` on the SD card (you get `Toolbox.sh` and a `toolbox` folder) and refresh the games list.
 
-ZyperOS only: on anything else the launcher just says "Toolbox needs ZyperOS". Made and tested on an R36S; other ZyperOS devices should work but have not been tried.
+On dArkOS / dArkOSen unzip it into `/roms/tools` and open it from **Options > Tools**.
+
+Made and tested on one R36S, with ZyperOS and dArkOSen; other devices and systems have not been tried.
+
+### On dArkOS / dArkOSen
+
+*Change panel*, *Change board* and *Autostart* are not available. Turbo boost, Wi-Fi roam and watch, the sensor and battery logs run as systemd services. Overclock can add the 928 MHz RAM step: it writes the board file on the boot partition and keeps a copy (*Restore original*).
+
+## Overclock: read this first
+
+Higher speeds need better cooling than the stock console has, and not every chip reaches them: the console can freeze or stop starting. You use it at your own risk. On ZyperOS the boot file copy is `r36s-boot.txt.pre-oc`; on dArkOS it is the `.dtb.bak` next to the board file, and `TOOLBOX-RESTORE.txt` on the boot partition says how to put it back.
 
 Your choices (LED colours, icon style) are in `toolbox/toolbox.cfg`.
 
@@ -98,7 +113,7 @@ The Bluetooth driver carries BlueZ, bluealsa (built with fdk-aac and LDAC) and a
 
 ## Links
 
-- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.4.7>
+- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.5.0>
 - R36S Store: <https://github.com/JostenSyon/r36s-store>
 
 ## License

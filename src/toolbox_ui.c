@@ -134,15 +134,34 @@ static int text(TTF_Font *f, const char *s, int x, int y, Col c, int anchor) { /
     return e->w;
 }
 
-static void hint(int *x, int y, const char *key, const char *label) { /* cerchietto con la lettera, poi l'azione */
-    int kw = strlen(key) > 1 ? 52 : 22;   /* A, B: cerchietto; Start: pillola */
-    rrect(*x, y - 11, kw, 22, 11, C_BADGE, 255);   /* tasto: raised */
-    text(F_SMALL, key, *x + kw / 2, y, C_SUB, 1);
-    int w = text(F_SMALL, label, *x + kw + 8, y, C_SUB, 0);
-    *x += kw + 8 + w + 22;
+/* I tasti in fondo: hint() li mette in coda e hint_flush(), a fine pagina, li disegna centrati, qualunque sia la scritta.
+   La x che si passa non conta piu' */
+static struct { int y; char key[8], label[48]; } hq[8]; static int nhq = 0;
+static void hint_draw(int x, int y, const char *key, const char *label);
+static int hint_width(const char *key, const char *label);
+static void hint_at(int *x, int y, const char *key, const char *label) { hint_draw(*x, y, key, label); *x += hint_width(key, label) + 22; }   /* dove dice la pagina: accanto a una nota */
+static void hint(int *x, int y, const char *key, const char *label) {
+    if (nhq < 8) { hq[nhq].y = y; snprintf(hq[nhq].key, sizeof hq[0].key, "%s", key); snprintf(hq[nhq].label, sizeof hq[0].label, "%s", label); nhq++; }
+    (void)x;
 }
-
+static int hint_width(const char *key, const char *label) { int w = 0; TTF_SizeUTF8(F_SMALL, label, &w, NULL); return (strlen(key) > 1 ? 52 : 22) + 8 + w; }
+static void hint_draw(int x, int y, const char *key, const char *label) { /* cerchietto con la lettera, poi l'azione */
+    int kw = strlen(key) > 1 ? 52 : 22;   /* A, B: cerchietto; Start: pillola */
+    rrect(x, y - 11, kw, 22, 11, C_BADGE, 255);   /* tasto: raised */
+    text(F_SMALL, key, x + kw / 2, y, C_SUB, 1);
+    text(F_SMALL, label, x + kw + 8, y, C_SUB, 0);
+}
 static int hint_w(const char *key, const char *label) { int w = 0; TTF_SizeUTF8(F_SMALL, label, &w, NULL); return (strlen(key) > 1 ? 52 : 22) + 8 + w; }   /* larghezza di un hint senza lo spazio finale: per centrare un gruppo */
+static void hint_flush(void) {
+    int cw = 0, ch = 0; SDL_RenderGetLogicalSize(R, &cw, &ch); if (cw <= 0) cw = 640;
+    for (int i = 0, j; i < nhq; i = j) {   /* una riga alla volta */
+        int sum = 0, gap = 22; for (j = i; j < nhq && hq[j].y == hq[i].y; j++) sum += hint_w(hq[j].key, hq[j].label);
+        if (j - i > 1 && sum + gap * (j - i - 1) > 590) gap = (590 - sum) / (j - i - 1);   /* tanti tasti: si stringono */
+        int x = (cw - sum - gap * (j - i - 1)) / 2;
+        for (int k = i; k < j; k++) { hint_draw(x, hq[k].y, hq[k].key, hq[k].label); x += hint_w(hq[k].key, hq[k].label) + gap; }
+    }
+    nhq = 0;
+}
 static void fit_text_f(char *dst, size_t n, const char *src, int maxw, TTF_Font *f) {   /* accorcia con ... il testo che non entra */
     snprintf(dst, n, "%s", src); int w = 0; TTF_SizeUTF8(f, dst, &w, NULL); if (w <= maxw) return;
     char t[200]; size_t k = strlen(src); if (k > sizeof t - 4) k = sizeof t - 4;
@@ -171,7 +190,9 @@ static int os_locked(int t, int r) { return on_darkos && t == 2 && r < 2; }
 /* dArkOS: Autostart (indice 5 del primo tab) non c'e', le righe dopo salgono di uno */
 static int tab_n(int t) { return TAB_N[t] - (on_darkos && t == 0); }
 static int tab_row(int t, int i) { return on_darkos && t == 0 && i >= 5 ? i + 1 : i; }
-static int fqsel = 0; static char fq_msg[96]; static int fq_lvl = 0; static int fq_glvl = 0; static int fq_rlvl = 0;   /* Turbo boost: livello appena scelto, finche' il comando non e' finito (MHz) */
+static int oc_writing = 0;   /* Overclock: scrittura in corso, schermata ferma fino a quella del riavvio */
+static int fq_todo = 0, oc_then = 0;   /* livelli turbo da applicare (bit 1 CPU, 2 GPU, 4 RAM); oc_then: dopo, si scrive il file di avvio */
+static int fqsel = 0; static char fq_msg[160]; static int fq_lvl = 0; static int fq_glvl = 0; static int fq_rlvl = 0;   /* Turbo boost: livello appena scelto, finche' il comando non e' finito (MHz) */
 #define NPATTERNS 9
 static int pressed[32], nbuttons = 0, hat = 0, axis_dir[8], axis_val[8];
 static int jmap[32];   /* tasto fisico del pad -> numero che la schermata Tasti usa (A 1, B 0, X 2, Y 3, L1 4, R1 5, L2 6, R2 7, Select 8, Start 9, FN 10, L3 11, R3 12, croce 13-16) */
@@ -238,6 +259,33 @@ static void led_restore(void) {   /* alla fine: LED spenti e al sistema come pri
     }
 }
 static void apply_led(int v) { if (v == 2) { led_set(curcand, 1); if (ledother >= 0) led_set(ledother, 1); return; } led_set(curcand, v); if (ledother >= 0) led_set(ledother, !v); }
+/* ZyperOS, luce unica rosso/verde (red:status): il colore a riposo e' il suo, MENU > LED Lights > Color, cioe' la parola
+   "one=red" in side-lights (senza: verde o blu). La si scrive come fa lui e si avvisa gauge con SIGHUP, che rilegge il file. */
+static void side_path(char *d, int n) { const char *u = getenv("USERDATA_PATH"); snprintf(d, n, "%s%s/side-lights", sysroot(), u ? u : ""); }   /* la cartella la dice il sistema */
+static int zy_one(void) {
+    if (on_darkos || !getenv("USERDATA_PATH") || curcand < 0 || curcand >= ncand || strcmp(cands[curcand].name, "red:status")) return 0;
+    char p[400]; snprintf(p, sizeof p, "%s/usr/sbin/gauge", sysroot());
+    return access(p, F_OK) == 0;
+}
+static int zy_led_red(void) {
+    char p[400], w[64]; int red = 0; side_path(p, sizeof p);
+    FILE *f = fopen(p, "r");
+    while (f && fscanf(f, "%63s", w) == 1) if (!strncmp(w, "one=", 4)) red = !strcmp(w + 4, "red");
+    if (f) fclose(f);
+    return red;
+}
+static int zy_led_save(int red) {
+    char p[400], t[420], w[64], line[600] = ""; side_path(p, sizeof p); snprintf(t, sizeof t, "%s.new", p);
+    FILE *f = fopen(p, "r");
+    while (f && fscanf(f, "%63s", w) == 1) if (strncmp(w, "one=", 4) && strlen(line) + strlen(w) + 2 < sizeof line) { if (line[0]) strcat(line, " "); strcat(line, w); }
+    if (f) fclose(f);
+    if (!line[0]) strcpy(line, "auto");   /* file mancante: il valore di partenza di ZyperOS */
+    f = fopen(t, "w"); if (!f) return -1;
+    int bad = fprintf(f, "%s%s\n", line, red ? " one=red" : "") < 0; fflush(f); fsync(fileno(f)); bad |= fclose(f) != 0;
+    if (bad || rename(t, p)) return -1;
+    if (!sysroot()[0] && system("kill -HUP $(pidof gauge) 2>/dev/null")) {}
+    return 0;
+}
 static void led_set(int c, int on) {   /* on = 1: LED acceso / riga alta */
     char path[300], v[2] = {on ? '1' : '0', 0};
     if (c < 0 || c >= ncand) return;
@@ -515,6 +563,7 @@ static void panel_paint(const char *title) {   /* stessa cornice e altezza delle
     SDL_Rect fl = {px + pad, py + content_off + 6 * row_h + pad / 4, pw - 2 * pad, 2}; SDL_RenderFillRect(R, &fl);
 }
 static void panel(const char *title) {
+    nhq = 0;   /* un pannello copre quello di prima, tasti compresi */
     for (int i = 0; i < npcache; i++)
         if (!strcmp(pcache_title[i], title)) { SDL_RenderCopy(R, pcache[i], NULL, NULL); return; }
     if (npcache < 8) {
@@ -1124,10 +1173,10 @@ static int list_panel(const char *title, int n, const char **lab, const char **v
         char fb1[160] = "", fb2[160] = ""; const char *tf1 = list_f1, *tf2 = list_f2;
         if (hx || hy) { int avail = fx - (px + pad) - 12; if (avail > 40) { fit_text_f(fb1, sizeof fb1, list_f1, avail, F_TINY); tf1 = fb1; if (list_f2) { fit_text_f(fb2, sizeof fb2, list_f2, avail, F_TINY); tf2 = fb2; } } }
         text(F_TINY, tf1, px + pad, list_f2 ? fcy - 8 : fcy, C_SUB, 0); if (tf2) text(F_TINY, tf2, px + pad, fcy + 9, C_SUB, 0);
-        if (ha) { hint(&fx, fcy, "A", list_ha); if (hx || hy) fx -= 10; }
-        if (hb) { hint(&fx, fcy, "B", list_hb); if (hx || hy) fx -= 10; }
-        if (hy) { hint(&fx, fcy, "Y", list_hy); if (hx) fx -= 10; }
-        if (hx) hint(&fx, fcy, "X", list_hx);
+        if (ha) { hint_at(&fx, fcy, "A", list_ha); if (hx || hy) fx -= 10; }
+        if (hb) { hint_at(&fx, fcy, "B", list_hb); if (hx || hy) fx -= 10; }
+        if (hy) { hint_at(&fx, fcy, "Y", list_hy); if (hx) fx -= 10; }
+        if (hx) hint_at(&fx, fcy, "X", list_hx);
     }
     else if (list_f1 && list_f2) { text(F_TINY, list_f1, px + pw / 2, fcy - 8, C_SUB, 1); text(F_TINY, list_f2, px + pw / 2, fcy + 9, C_SUB, 1); }
     else if (list_f1) text(F_SMALL, list_f1, px + pw / 2, fcy, C_SUB, 1);
@@ -1414,8 +1463,8 @@ static void draw_startup(void) {
 enum { SV_NONE, SV_GREEN, SV_RED, SV_GREY };
 enum { B_NONE, B_RUN, B_PARTIAL, B_STOP, B_BOOT }; enum { R_NONE, R_OFF, R_RUN, R_STUCK, R_DEAD, R_BOOT };
 typedef struct { char lab[32], val[28], w1[80], w2[80]; int dot, dim, our, act; } SvRow;   /* our: 1 = Bluetooth audio, 2 = Battery log; act: Hold A riavvia */
-static struct { int known, bt, btwant, reg, regage, sys[7], remoteboot; int wifi, wifidbm, wififreq, roam, roamthr, wifidrv, wifikern, watch, turbo, tlvl, tlvn, tlv[3], glvl, rlvl, ramoc, rambak; char wifissid[48], wifibssid[24], wifiip[20], wifimod[32], wifipid[12], wifichip[40], watchlog[160]; } svs;   /* wifi: 0 off, 1 scollegata, 2 connessa; roam: 0 non installato, 1 spento, 2 in esecuzione; kern: 0 ignoto, 1 testato, 2 non supportato, 3 compatibile */
-static int oc_want; static const char *oc_restart, *oc_done_title; static void oc_load(void);   /* definiti in overclock.h, incluso piu' sotto */
+static struct { int known, bt, btwant, reg, regage, sys[7], remoteboot; int wifi, wifidbm, wififreq, roam, roamthr, wifidrv, wifikern, watch, turbo, tlvl, tlvn, tlv[3], glvl, rlvl, base[3], ramoc, rambak; char wifissid[48], wifibssid[24], wifiip[20], wifimod[32], wifipid[12], wifichip[40], watchlog[160]; } svs;   /* wifi: 0 off, 1 scollegata, 2 connessa; roam: 0 non installato, 1 spento, 2 in esecuzione; kern: 0 ignoto, 1 testato, 2 non supportato, 3 compatibile */
+static int oc_want; static const char *oc_restart, *oc_done_title; static void oc_load(void); static char oc_act[64];   /* definiti in overclock.h, incluso piu' sotto */
 static int svsel = 0, svfake = 0, sv_gen = 0, sv_jobgen = 0, sv_pend = 0; static Uint32 sv_quiet = 0;   /* gen: un riavvio rende vecchi i controlli gia' partiti; pend: riavvio in coda dietro a un controllo; quiet: ~5 s dopo il riavvio niente rosso */
 typedef struct { char bssid[24], ssid[48]; int freq, dbm; } WfNet;   /* una rete vista nello scan (stesso SSID, BSSID diversi = i nodi mesh) */
 static WfNet wfnet[24]; static int wfn, wf_scan_on, wf_nsel; static char wf_msg[160];
@@ -1438,7 +1487,7 @@ static void sv_restart(int which) {   /* il riavvio non si perde mai: se un cont
 }
 static int sv_busy(void) { return (sv_state == 1 && sv_kind == 1) || sv_pend; }
 static void sv_parse(const char *t) {
-    char ln[200]; int bt = B_NONE, reg = R_NONE; memset(&svs.sys, 0, sizeof svs.sys); svs.regage = 0; svs.btwant = 0; svs.remoteboot = 0; svs.glvl = 0; svs.rlvl = 0; svs.ramoc = 0; svs.rambak = 0; svs.watchlog[0] = 0;
+    char ln[200]; int bt = B_NONE, reg = R_NONE; memset(&svs.sys, 0, sizeof svs.sys); svs.regage = 0; svs.btwant = 0; svs.remoteboot = 0; svs.glvl = 0; svs.rlvl = 0; memset(svs.base, 0, sizeof svs.base); svs.ramoc = 0; svs.rambak = 0; svs.watchlog[0] = 0;
     svs.wifi = 0; svs.wifidbm = 0; svs.wififreq = 0; svs.roam = 0; svs.roamthr = -78; svs.wifidrv = 0; svs.wifikern = 0; svs.watch = 0; svs.turbo = 0; svs.wifissid[0] = svs.wifibssid[0] = svs.wifiip[0] = svs.wifimod[0] = svs.wifipid[0] = svs.wifichip[0] = 0;
     for (const char *q = t; *q; ) { size_t k = strcspn(q, "\n"); snprintf(ln, sizeof ln, "%.*s", (int)k, q); q += k + (q[k] ? 1 : 0);
         if (!strcmp(ln, "bt=running")) bt = B_RUN; else if (!strcmp(ln, "bt=partial")) bt = B_PARTIAL; else if (!strcmp(ln, "bt=stopped")) bt = B_STOP; else if (!strcmp(ln, "bt=starting")) bt = B_BOOT;
@@ -1461,6 +1510,9 @@ static void sv_parse(const char *t) {
         else if (!strcmp(ln, "watch=running")) svs.watch = 2; else if (!strcmp(ln, "watch=stopped")) svs.watch = 1;
         else if (!strncmp(ln, "turbo=", 6)) { static const char *T[6] = {"off", "on", "cooling", "starting", "stopped", "none"}; for (int i = 0; i < 6; i++) if (!strcmp(ln + 6, T[i])) svs.turbo = i; }
         else if (!strncmp(ln, "turbolvl=", 9)) svs.tlvl = atoi(ln + 9);
+        else if (!strncmp(ln, "cpubase=", 8)) svs.base[0] = atoi(ln + 8);
+        else if (!strncmp(ln, "gpubase=", 8)) svs.base[1] = atoi(ln + 8);
+        else if (!strncmp(ln, "rambase=", 8)) svs.base[2] = atoi(ln + 8);
         else if (!strncmp(ln, "gpulvl=", 7)) svs.glvl = atoi(ln + 7);
         else if (!strncmp(ln, "ramlvl=", 7)) svs.rlvl = atoi(ln + 7);
         else if (!strcmp(ln, "ramocbak=1")) svs.rambak = 1; else if (!strcmp(ln, "ramoc=stock")) svs.ramoc = 1; else if (!strcmp(ln, "ramoc=added")) svs.ramoc = 2;
@@ -1537,13 +1589,19 @@ static void sv_refresh_poll(void) {   /* dal ciclo principale: raccoglie il risu
         }
         else if (kind == 0) { if (sv_jobgen == sv_gen) sv_parse(sv_out); if (thr_pend) svs.roamthr = thr_pend; }   /* un controllo partito prima di un riavvio non conta */
         else if (kind == 3) sv_last = 0;   /* soglia salvata: subito un controllo */
-        else if ((sv_which == 12 || sv_which == 14) && sv_rc != 0) { char *nl = strchr(sv_out, '\n'); if (nl) *nl = 0; snprintf(sv_msg, sizeof sv_msg, "%s", sv_out[0] ? sv_out : "Could not change it."); sv_quiet = SDL_GetTicks() + 5000; btver++; sv_last = 0; }
-        else if (sv_which >= 3) { if (sv_which == 12 || sv_which == 14) { oc_want = 0; oc_load(); if (sv_rc == 0 && page == P_OC) { oc_restart = oc_done_title; } }
+        else if ((sv_which == 12 || sv_which == 14) && sv_rc != 0) { oc_writing = 0; oc_want = 0; oc_load(); char *nl = strchr(sv_out, '\n'); if (nl) *nl = 0; snprintf(sv_msg, sizeof sv_msg, "%s", sv_out[0] ? sv_out : "Could not change it."); sv_quiet = SDL_GetTicks() + 5000; btver++; sv_last = 0; }
+        else if (sv_which >= 3) { if ((sv_which == 10 || sv_which == 11 || sv_which == 13) && sv_rc != 0) { fq_todo = oc_then = oc_writing = 0; }   /* un livello non e' passato: ci si ferma qui */
+            if (sv_which == 12 || sv_which == 14) { oc_want = 0; oc_writing = 0; oc_load(); if (sv_rc == 0 && page == P_OC) { oc_restart = oc_done_title; } }
             if (sv_rc == 0) { int l; if (sscanf(sv_out, "Turbo boost up to %d", &l) == 1) svs.tlvl = l; if (sscanf(sv_out, "GPU up to %d", &l) == 1) svs.glvl = l; if (sscanf(sv_out, "RAM up to %d", &l) == 1) svs.rlvl = l; snprintf(sv_msg, sizeof sv_msg, "%s", sv_out); } else snprintf(sv_msg, sizeof sv_msg, "Could not change %s.\nNothing else changed.", sv_which == 12 || sv_which == 14 ? "the boot file" : sv_which >= 8 ? "Turbo boost" : sv_which == 3 || sv_which == 6 ? "Wi-Fi roam" : "Wi-Fi watch"); if (page == P_WIFI) { snprintf(wf_msg, sizeof wf_msg, "%s", sv_msg); for (char *c = wf_msg; *c; c++) if (*c == '\n') *c = ' '; } sv_quiet = SDL_GetTicks() + 5000; btver++; sv_last = 0; }
         else { char *nl = strchr(sv_out, '\n'); if (nl) *nl = 0; if (sv_rc == 0) snprintf(sv_msg, sizeof sv_msg, "Restarted.\n%s is running again.", sv_which == 1 ? "Bluetooth audio" : "Battery log"); else snprintf(sv_msg, sizeof sv_msg, "Restart failed. Nothing else changed.\nTry it from the %s.", sv_which == 1 ? "Bluetooth page" : "Battery page"); sv_quiet = SDL_GetTicks() + 5000; btver++; sv_last = 0; }
-        if (sv_pend && sv_state == 0) { int w = sv_pend; sv_pend = 0; char la[32]; if (w == 13) snprintf(la, sizeof la, "turbo-ram %d000000", fq_rlvl); else if (w == 11) snprintf(la, sizeof la, "turbo-gpu %d000000", fq_glvl); else snprintf(la, sizeof la, "turbo-level %d000", fq_lvl); sv_start(w == 12 ? (svs.ramoc == 2 ? "ramoc remove" : "ramoc add") : w == 14 ? "ramoc restore" : w == 10 || w == 11 || w == 13 ? la : w == 9 ? "turbo-toggle" : w == 8 ? "restart turbo" : w == 1 ? "restart bt" : w == 2 ? "restart reg" : w == 3 ? "restart roam" : w == 4 ? "restart watch" : w == 6 ? "roam-toggle" : "watch-toggle", 1); }
+        if (sv_pend && sv_state == 0) { int w = sv_pend; sv_pend = 0; char la[32]; if (w == 13) snprintf(la, sizeof la, "turbo-ram %d000000", fq_rlvl); else if (w == 11) snprintf(la, sizeof la, "turbo-gpu %d000000", fq_glvl); else snprintf(la, sizeof la, "turbo-level %d000", fq_lvl); sv_start((w == 12 || w == 14) && !on_darkos ? oc_act : w == 12 ? (svs.ramoc == 2 ? "ramoc remove" : "ramoc add") : w == 14 ? "ramoc restore" : w == 10 || w == 11 || w == 13 ? la : w == 9 ? "turbo-toggle" : w == 8 ? "restart turbo" : w == 1 ? "restart bt" : w == 2 ? "restart reg" : w == 3 ? "restart roam" : w == 4 ? "restart watch" : w == 6 ? "roam-toggle" : "watch-toggle", 1); }
     }
     if (sv_quiet && SDL_GetTicks() >= sv_quiet) { sv_quiet = 0; btver++; }
+    if (fq_todo && sv_state == 0 && !sv_pend) {   /* un livello alla volta */
+        int w = fq_todo & 1 ? 10 : fq_todo & 2 ? 11 : 13; char a[32];
+        if (w == 10) snprintf(a, sizeof a, "turbo-level %d000", fq_lvl); else if (w == 11) snprintf(a, sizeof a, "turbo-gpu %d000000", fq_glvl); else snprintf(a, sizeof a, "turbo-ram %d000000", fq_rlvl);
+        fq_todo &= w == 10 ? ~1 : w == 11 ? ~2 : ~4; sv_gen++; sv_which = w; sv_start(a, 1);
+    } else if (oc_then && sv_state == 0 && !sv_pend) { oc_then = 0; sv_gen++; sv_which = 12; sv_start("ramoc add", 1); }
     if (thr_pend && sv_state == 0 && !sv_pend) { char a[32]; snprintf(a, sizeof a, "roam-thr %d", thr_pend); thr_pend = 0; sv_start(a, 3); }
     if ((page == P_SERVICES || page == P_WIFI || page == P_FREQ || page == P_OC) && sv_state == 0 && !sv_pend && (SDL_GetTicks() - sv_last > 2500 || !sv_last)) sv_start("check", 0);
 }
@@ -2069,7 +2127,7 @@ static void draw_ledcolor(int sel) {
         if (i == 0 || (!single && i == 1)) rrect(px + pw - 35 - 22, y + NROW_H / 2 - 11, 22, 22, 11, i == 0 ? COL_RED : other, 255);
         if (i == 2) { rrect(px + pw - 35 - 50, y + NROW_H / 2 - 11, 22, 22, 11, COL_RED, 255); rrect(px + pw - 35 - 22, y + NROW_H / 2 - 11, 22, 22, 11, other, 255); }
     }
-    char l[96]; if (ledmsg[0]) snprintf(l, sizeof l, "%s", ledmsg); else if (on_darkos) snprintf(l, sizeof l, "Chosen: %s", ledin ? "Red" : "Green");
+    char l[96]; if (ledmsg[0]) snprintf(l, sizeof l, "%s", ledmsg); else if (on_darkos || zy_one()) snprintf(l, sizeof l, "Chosen: %s", ledin ? "Red" : ledcombo == 2 ? "Blue" : "Green");
     else snprintf(l, sizeof l, "Using: %s", curcand >= 0 ? cands[curcand].name : "-");
     text(F_SMALL, l, px + pw / 2, py + 300, C_SUB, 1);
     int fx = px + 60, fy = foot_cy();
@@ -2116,43 +2174,76 @@ static void draw_dtb(void) {
 static int fq_cpu(void) { return on_darkos && svs.known && svs.tlvn > 1; }
 static int fq_gpu(void) { return on_darkos && svs.known && svs.glvl > 0; }
 static int fq_ram(void) { return on_darkos && svs.known && svs.rlvl > 0; }
-static int fq_rows(void) { return 4 + fq_cpu() + fq_gpu() + fq_ram(); }
-static int fq_kind(int i) { if (fq_cpu() && i == 3) return 1; if (fq_gpu() && i == 3 + fq_cpu()) return 2; return fq_ram() && i == 3 + fq_cpu() + fq_gpu() ? 3 : 0; }   /* riga regolabile: 1 CPU, 2 GPU, 3 RAM */
+static int fq_rows(void) { return 4; }   /* le velocita' da scegliere stanno in Overclock */
+/* Le velocita' fra cui il sistema passa da solo: quelle elencate, dalla minima permessa alla base */
+static int fq_steps(char *d, int n, int i, int lo, int base) {
+    static const char *L[3] = {BENCH_CPUFREQ "scaling_available_frequencies", "/sys/class/devfreq/ff400000.gpu/available_frequencies", "/sys/class/devfreq/dmc/available_frequencies"};
+    char p[300]; snprintf(p, sizeof p, "%s%s", sysroot(), L[i]);
+    FILE *f = fopen(p, "r"); int k = 0, len = 0, nv = 0, all[32]; long v; d[0] = 0; if (!f) return 0;
+    while (nv < 32 && fscanf(f, "%ld", &v) == 1) { int m = (int)(v / (i ? 1000000 : 1000)); if (i == 1 && !on_darkos && m == 560) m = 480;
+        if (m >= lo && m <= base) { int j = nv++; while (j > 0 && all[j - 1] > m) { all[j] = all[j - 1]; j--; } all[j] = m; } }   /* in ordine: certi driver elencano dalla piu' alta */
+    for (; k < nv && len < n - 8; k++) len += snprintf(d + len, n - len, "%s%d", k ? ", " : "", all[k]);
+    fclose(f); return k;
+}
+/* Turbo boost: un livello in su o in giu' (kd 1 CPU, 2 GPU, 3 RAM). Qui si sceglie soltanto: vale dopo Apply */
+static void fq_step(int kd, int right) {
+    if (kd == 1) {
+        int cur = fq_lvl ? fq_lvl : svs.tlvl, i = 0; while (i < svs.tlvn - 1 && svs.tlv[i] != cur) i++;
+        int j = right ? (i < svs.tlvn - 1 ? i + 1 : i) : (i > 0 ? i - 1 : 0);
+        fq_lvl = svs.tlv[j];
+    } else if (kd == 2) fq_glvl = right ? 600 : 520;
+    else fq_rlvl = right ? 928 : 786;
+    sv_msg[0] = 0;
+}
+/* i livelli scelti che sono diversi da quelli di adesso: bit 1 CPU, 2 GPU, 4 RAM */
+static int fq_diff(void) { return (fq_lvl && fq_lvl != svs.tlvl) | (fq_glvl && fq_glvl != svs.glvl) << 1 | (fq_rlvl && fq_rlvl != svs.rlvl) << 2; }
+static void fq_hint(int i) {   /* A su una velocita': quanto va di base (minima-massima), fin dove arriva col turbo, o se e' fissa */
+    static const char *MIN[3] = {BENCH_CPUFREQ "scaling_min_freq", "/sys/class/devfreq/ff400000.gpu/min_freq", "/sys/class/devfreq/dmc/min_freq"};
+    int turbo = 0, base = 0;
+    long v = bench_rd(MIN[i]); int lo = v > 0 ? (int)(v / (i ? 1000000 : 1000)) : 0;
+    if (i == 0) {
+        base = on_darkos ? svs.base[0] : bench_listmax("scaling_available_frequencies");
+        turbo = on_darkos ? (fq_cpu() ? svs.tlvl : 0) : bench_listmax("scaling_boost_frequencies");
+    } else if (i == 1 && fq_gpu()) { base = svs.base[1]; turbo = svs.glvl; }
+    else if (i == 2 && fq_ram()) { base = svs.base[2]; turbo = svs.rlvl; }
+    else { v = bench_rd(i == 1 ? "/sys/class/devfreq/ff400000.gpu/max_freq" : "/sys/class/devfreq/dmc/max_freq"); base = v > 0 ? (int)(v / 1000000) : 0; }
+    if (i == 1 && !on_darkos) { if (lo == 560) lo = 480; if (base == 560) base = 480; }   /* chiede 560, gira a 480 */
+    char b[64]; int steps = fq_steps(b, sizeof b, i, lo, base); if (steps < 1) snprintf(b, sizeof b, "%d", base);
+    if (base && turbo > base) snprintf(fq_msg, sizeof fq_msg, "Base: %s MHz.\nWith Turbo boost on, up to %d MHz.", b, turbo);
+    else if (steps > 1) snprintf(fq_msg, sizeof fq_msg, "Automatic: %s MHz.", b);
+    else if (i == 2 && !on_darkos) snprintf(fq_msg, sizeof fq_msg, "Fixed speed. Raise it in Overclock.");
+    else snprintf(fq_msg, sizeof fq_msg, "Fixed speed on this console.");
+}
 static void draw_freq(void) {   /* Hardware > Frequencies: per ora si cambia solo il turbo della CPU (servizio turbo.sh), il resto si legge */
     static int top = 0; int bottom = 0;
     static const char *T[6] = {"Not installed", "Running", "Cooling", "Starting", "Stopped", "Not available"};
     static char vc[24], vg[24], vr[24], msg[160];
     const BenchNow *now = bench_now();
-    bench_mhz(vc, sizeof vc, now->cpu); bench_mhz(vg, sizeof vg, now->gpu); bench_mhz(vr, sizeof vr, now->ram);
+    bench_mhz(vc, sizeof vc, now->cpu); bench_mhz(vg, sizeof vg, !on_darkos && now->gpu == 560 ? 480 : now->gpu); bench_mhz(vr, sizeof vr, now->ram);
     int n = fq_rows(), tr = n - 1; if (fqsel >= n) fqsel = n - 1;
-    if (!sv_busy() && !sv_pend) fq_lvl = fq_glvl = fq_rlvl = 0;
-    static char vl[24], vgl[24], vrl[24]; snprintf(vrl, sizeof vrl, "< %d MHz >", fq_rlvl ? fq_rlvl : svs.rlvl); snprintf(vl, sizeof vl, "< %d MHz >", fq_lvl ? fq_lvl : svs.tlvl); snprintf(vgl, sizeof vgl, "< %d MHz >", fq_glvl ? fq_glvl : svs.glvl);
     const char *lab[8] = {"CPU speed", "GPU speed", "RAM speed"}, *val[8] = {vc, vg, vr};
     int dim[8] = {0}, dots[8] = {0}, k = 3;
-    if (fq_cpu()) { lab[k] = "CPU up to"; val[k++] = vl; }
-    if (fq_gpu()) { lab[k] = "GPU up to"; val[k++] = vgl; }
-    if (fq_ram()) { lab[k] = "RAM up to"; val[k++] = vrl; }
     lab[k] = "Turbo boost"; val[k] = svs.known ? T[svs.turbo] : "Checking...";   /* il servizio sta sempre in fondo, come in Wi-Fi */
     if (svs.known) dots[tr] = svs.turbo >= 1 && svs.turbo <= 3 ? 1 : svs.turbo == 4 ? 2 : 0;
     snprintf(msg, sizeof msg, "%s", sv_busy() ? "Working..." : sv_msg[0] ? sv_msg : fq_msg);
-    for (char *q = msg; *q; q++) if (*q == '\n') *q = ' ';
-    if (fq_kind(fqsel) && !msg[0]) snprintf(msg, sizeof msg, "%s", svs.turbo ? "Left/Right to change." : "Left/Right. Used when Turbo boost is on.");
-    list_ha = "Select"; list_hb = "Back"; list_f1 = msg[0] ? msg : NULL; list_f2 = NULL;
+    char *m2 = strchr(msg, '\n'); if (m2) { *m2++ = 0; for (char *q = m2; *q; q++) if (*q == '\n') *q = ' '; }
+    list_ha = "Select"; list_hb = "Back"; list_f1 = msg[0] ? msg : NULL; list_f2 = m2;
     if (fqsel == tr && aprog > 0) { list_bar = aprog; list_bar_text = svs.turbo ? "Hold to turn off" : "Hold to turn on"; }
     else { list_bar = 0; list_bar_text = NULL; }
     list_dots = dots;
     list_panel("Frequencies", n, lab, val, dim, fqsel, &top, &bottom);
-    list_dots = NULL; list_bar = 0; list_bar_text = NULL; list_f1 = NULL;
+    list_dots = NULL; list_bar = 0; list_bar_text = NULL; list_f1 = list_f2 = NULL;
 }
 #include "overclock.h"
 static void draw(int sel) {
-    list_moving = 0;
+    list_moving = 0; nhq = 0;
     if (page != P_SCREEN) {   /* le bande fuori dalla tela (schermi 16:9, 1:1) non vanno lasciate al caso: sfondo pieno su tutto lo schermo */
         SDL_RenderSetLogicalSize(R, 0, 0); SDL_SetRenderDrawColor(R, C_BG.r, C_BG.g, C_BG.b, 255); SDL_RenderClear(R); SDL_RenderSetLogicalSize(R, 640, 480);
     }
     if (page == P_OC) draw_overclock(); else if (page == P_FREQ) draw_freq(); else if (page == P_MENU) draw_menu(sel); else if (page == P_BUTTONS) draw_buttons(); else if (page == P_LEDFIND) draw_ledfind(); else if (page == P_LEDCOLOR) draw_ledcolor(sel); else if (page == P_DTB) draw_dtb(); else if (page == P_LEDASK) draw_ledask(sel); else if (page == P_CONFIRM) draw_confirm(); else if (page == P_ABOUT) draw_about(); else if (page == P_AUDIO) draw_audio(0); else if (page == P_BT) draw_bt(btsel); else if (page == P_KCONF) draw_kconf(); else if (page == P_KDL) draw_kdl(); else if (page == P_STARTUP) draw_startup(); else if (page == P_SERVICES) draw_services(); else if (page == P_WIFI) draw_wifi(); else if (page == P_BENCH) draw_bench();
     else if (page == P_SENSORS) draw_sensors();
     else if (page == P_BATTERY) draw_battery(); else draw_screen();
+    hint_flush();
     SDL_RenderPresent(R);
 }
 
@@ -2266,8 +2357,8 @@ int main(int argc, char **argv) {
         snprintf(wfnet[0].bssid, sizeof wfnet[0].bssid, "02:00:00:00:00:01"); snprintf(wfnet[0].ssid, sizeof wfnet[0].ssid, "dd-wrt"); wfnet[0].freq = 2457; wfnet[0].dbm = -52;
         snprintf(wfnet[1].bssid, sizeof wfnet[1].bssid, "02:00:00:00:00:02"); snprintf(wfnet[1].ssid, sizeof wfnet[1].ssid, "dd-wrt"); wfnet[1].freq = 2457; wfnet[1].dbm = -63;
         snprintf(wfnet[2].bssid, sizeof wfnet[2].bssid, "02:00:00:00:00:03"); snprintf(wfnet[2].ssid, sizeof wfnet[2].ssid, "NVR020000000003"); wfnet[2].freq = 2472; wfnet[2].dbm = -78; } }
-    if (pg && !strcmp(pg, "overclock")) { page = P_OC; ocsel = getenv("TOOLBOX_SELECT") ? atoi(getenv("TOOLBOX_SELECT")) : 0; oc_load(); if (getenv("TOOLBOX_OCSUB")) { ocsub = 1; ocus = ocsel; } if (getenv("TOOLBOX_RAMOC")) { svfake = 1; svs.known = 1; svs.ramoc = atoi(getenv("TOOLBOX_RAMOC")); svs.rambak = svs.ramoc == 2; } oc_want = getenv("TOOLBOX_WANT") != NULL; oc_restart = getenv("TOOLBOX_OCDONE"); if (getenv("TOOLBOX_APROG")) aprog = atoi(getenv("TOOLBOX_APROG")); }
-    if (pg && !strcmp(pg, "freq")) { page = P_FREQ; svfake = 1; svs.known = 1; svs.turbo = getenv("TOOLBOX_TURBO") ? atoi(getenv("TOOLBOX_TURBO")) : 0; if (on_darkos) { svs.tlvl = 1416; svs.tlvn = 3; svs.tlv[0] = 1416; svs.tlv[1] = 1464; svs.tlv[2] = 1512; svs.glvl = 520; svs.rlvl = 786; } if (getenv("TOOLBOX_SELECT")) fqsel = atoi(getenv("TOOLBOX_SELECT")); }
+    if (pg && !strcmp(pg, "overclock")) { page = P_OC; ocsel = getenv("TOOLBOX_SELECT") ? atoi(getenv("TOOLBOX_SELECT")) : 0; oc_load(); if (getenv("TOOLBOX_OCSUB")) { ocsub = 1; ocus = ocsel; } if (getenv("TOOLBOX_ZYWARN")) zy_warn = 1; if (getenv("TOOLBOX_RAMOC")) { svfake = 1; svs.known = 1; svs.ramoc = atoi(getenv("TOOLBOX_RAMOC")); svs.rambak = svs.ramoc == 2; svs.tlvn = 3; svs.tlv[0] = 1416; svs.tlv[1] = 1464; svs.tlv[2] = 1512; svs.tlvl = 1512; svs.glvl = 520; svs.rlvl = svs.ramoc == 2 ? 786 : 0; } oc_want = getenv("TOOLBOX_WANT") != NULL; if (getenv("TOOLBOX_GLVL")) fq_glvl = atoi(getenv("TOOLBOX_GLVL")); oc_restart = getenv("TOOLBOX_OCDONE"); if (getenv("TOOLBOX_APROG")) aprog = atoi(getenv("TOOLBOX_APROG")); }
+    if (pg && !strcmp(pg, "freq")) { page = P_FREQ; svfake = 1; svs.known = 1; svs.turbo = getenv("TOOLBOX_TURBO") ? atoi(getenv("TOOLBOX_TURBO")) : 0; if (on_darkos) { svs.tlvl = 1416; svs.tlvn = 3; svs.tlv[0] = 1416; svs.tlv[1] = 1464; svs.tlv[2] = 1512; svs.glvl = 520; svs.rlvl = 786; } if (getenv("TOOLBOX_SELECT")) fqsel = atoi(getenv("TOOLBOX_SELECT")); if (getenv("TOOLBOX_HINT")) { fqsel = atoi(getenv("TOOLBOX_HINT")); fq_hint(fqsel); } }
     if (pg && !strcmp(pg, "bench")) {   /* prove: TOOLBOX_BENCH=run|results */
         const char *m = getenv("TOOLBOX_BENCH"); page = P_BENCH; bench_load();
         if (m && !strcmp(m, "results")) bench_view = 1;
@@ -2336,7 +2427,9 @@ int main(int argc, char **argv) {
         else if (page == P_ABOUT) { rp_start(); btver++; }
         else if (page == P_WIFI && (wfsel == 6 || wfsel == 7)) { sv_gen++; sv_which = wfsel == 6 ? 6 : 7; sv_msg[0] = 0; if (sv_state == 1) sv_pend = sv_which; else sv_start(wfsel == 6 ? "roam-toggle" : "watch-toggle", 1); btver++; }
         else if (page == P_OC && oc_restart) { sync(); if (system("reboot")) {} }
-        else if (page == P_OC && oc_hold()) { const char *a = oc_action(); oc_done_title = oc_hold() == 2 ? "Original restored" : svs.ramoc == 2 ? "Frequency removed" : "Frequency unlocked"; sv_gen++; sv_which = oc_hold() == 2 ? 14 : 12; sv_msg[0] = 0; if (sv_state == 1) sv_pend = sv_which; else sv_start(a, 1); btver++; }
+        else if (page == P_OC && oc_hold() && on_darkos && zy_warn && !oc_want) { zy_warn = 0; fq_todo = fq_diff(); btver++; }   /* avviso GPU letto: si applicano i livelli */
+        else if (page == P_OC && oc_hold()) { const char *a = oc_action(); oc_done_title = oc_hold() == 2 ? "Original restored" : !on_darkos ? "Frequencies changed" : svs.ramoc == 2 ? "Frequency removed" : "Frequency unlocked"; sv_gen++; sv_which = oc_hold() == 2 ? 14 : 12; sv_msg[0] = 0; zy_warn = 0; oc_writing = 1; if (on_darkos && sv_which == 12 && fq_diff()) { fq_todo = fq_diff(); oc_then = 1; }   /* prima i livelli, poi il file di avvio */
+            else if (sv_state == 1) sv_pend = sv_which; else sv_start(a, 1); btver++; }
         else if (page == P_FREQ && fqsel == fq_rows() - 1) { sv_gen++; sv_which = 9; sv_msg[0] = 0; fq_msg[0] = 0; if (sv_state == 1) sv_pend = sv_which; else sv_start("turbo-toggle", 1); btver++; }
         else if (page == P_SERVICES) { sv_build(); if (svrows[svsel].our && svrows[svsel].act) sv_restart(svrows[svsel].our); }
         else if (page == P_STARTUP) {   /* Restore: copia di sicurezza, sostituzione e sh -n li fa startup.sh */
@@ -2347,7 +2440,7 @@ int main(int argc, char **argv) {
         if (bprog > 100) bprog = 100;
         if (bdown && SDL_GetTicks() - bdown > 1200) { page = P_MENU; bdown = 0; bprog = 0; escblock = 1; memset(pressed, 0, sizeof pressed); got = 0; }
         if (page == P_KDL) { drv_poll(); if (k_ver != 0) { btver += k_ver; k_ver = 0; } }
-        sv_refresh_poll(); bw_poll(); rp_poll(); scr_tick(); if (bench_poll()) btver++; { static int demo = 0; if (bench_demo_on() != demo) { demo = !demo; SDL_GL_SetSwapInterval(demo ? 0 : 1); btver++; } if (demo) draw(tsel[1]); } if (sn_poll()) btver++; { static int hon = 0; int v = wf_hint_on(); if (v != hon) { hon = v; btver++; } }
+        sv_refresh_poll(); bw_poll(); rp_poll(); scr_tick(); if (bench_poll()) btver++; { static int demo = 0; if (bench_demo_on() != demo) { demo = !demo; bench_vsync(!demo); btver++; } if (demo) draw(tsel[1]); } if (sn_poll()) btver++; { static int hon = 0; int v = wf_hint_on(); if (v != hon) { hon = v; btver++; } }
         if (page == P_BT) { bt_run_poll(); if (bt_need_anim) btver++; }
         if (list_moving) btver++;   /* la placca scivola: ridisegna finche' si muove */
         if (!got) {
@@ -2393,7 +2486,7 @@ int main(int argc, char **argv) {
                 gm_fly(); pad_axis[0] = pad_axis[1] = 0; pad_held = 0; btver++; memset(&prev, 0xff, sizeof prev);
             } else
             if (page == P_LEDFIND) {
-                if (k == SDLK_RETURN && curcand >= 0) { led_save(curcand); page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); }
+                if (k == SDLK_RETURN && curcand >= 0) { led_save(curcand); page = P_LEDCOLOR; sel = 0; ledval = 1; if (zy_one()) ledin = zy_led_red(); apply_led(1); }
                 if (k == SDLK_ESCAPE) {   /* nessun cambiamento: spegni e prova il prossimo */
                     led_set(curcand, 0);
                     if (++curcand >= ncand) { curcand = -1; page = P_MENU; sel = 0; } else led_set(curcand, 1);
@@ -2405,7 +2498,7 @@ int main(int argc, char **argv) {
                 else if (k == SDLK_DOWN) sel = (sel + 1) % 3;
                 else if (k == SDLK_RETURN) {
                     ledcombo = sel + 1; led_save(curcand); light_save();
-                    if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); }
+                    if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; if (zy_one()) ledin = zy_led_red(); apply_led(1); }
                     else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; }
                     else page = P_MENU;
                 }
@@ -2514,36 +2607,36 @@ int main(int argc, char **argv) {
                 btver++;
             } else if (page == P_OC) {
                 if (oc_restart) { if (k == SDLK_ESCAPE) { oc_restart = NULL; adown = 0; aprog = 0; sv_msg[0] = 0; } if (k == SDLK_RETURN && !e.key.repeat) adown = SDL_GetTicks(); k = 0; }
-                if (k == SDLK_ESCAPE) { if (ocsub) { ocsub = 0; oc_want = 0; } else { page = P_MENU; tab = 2; tsel[2] = 3; } adown = 0; aprog = 0; sv_msg[0] = 0; }
-                if (k == SDLK_UP || k == SDLK_DOWN) { int id[6], n = ocsub ? ou_rows(id) : oc_rows(), *p = ocsub ? &ocus : &ocsel; *p = (*p + (k == SDLK_UP ? n - 1 : 1)) % n; adown = 0; aprog = 0; sv_msg[0] = 0; }
-                if ((k == SDLK_LEFT || k == SDLK_RIGHT) && ocsub && ou_at() == OU_RAM && on_darkos && svs.ramoc && !sv_busy()) { oc_want = k == SDLK_RIGHT; sv_msg[0] = 0; }   /* agli estremi ci si ferma */
-                if (k == SDLK_RETURN && !e.key.repeat && !ocsub && ocsel == 5) { ocsub = 1; ocus = 0; oc_want = 0; sv_msg[0] = 0; }
-                else if (k == SDLK_RETURN && !e.key.repeat && oc_hold() && !svfake) adown = SDL_GetTicks();
+                if (oc_writing) k = 0;
+                if (zy_warn) { if (k == SDLK_ESCAPE) { zy_warn = 0; adown = 0; aprog = 0; } if (k == SDLK_RETURN && !e.key.repeat) adown = SDL_GetTicks(); k = 0; }
+                if ((k == SDLK_LEFT || k == SDLK_RIGHT) && ocsub && !on_darkos && zyoc.ok && !sv_busy()) {
+                    if (ou_at() == OU_CPU) zy_cpu = k == SDLK_RIGHT;
+                    if (ou_at() == OU_RAM) { zy_ram += k == SDLK_RIGHT ? 1 : -1; if (zy_ram < 0) zy_ram = 0; if (zy_ram > 2) zy_ram = 2; }
+                    sv_msg[0] = 0;
+                }
+                if (k == SDLK_RETURN && !e.key.repeat && ocsub && !on_darkos && zyoc.ok && ou_at() == OU_APPLY) { if (zy_changes() && !sv_busy() && oc_batt_ok()) zy_warn = 1; k = 0; }
+                if (k == SDLK_ESCAPE) { oc_want = 0; fq_lvl = fq_glvl = fq_rlvl = 0; zy_load(); page = P_MENU; tab = 2; tsel[2] = 3; adown = 0; aprog = 0; sv_msg[0] = 0; }
+                if (k == SDLK_UP || k == SDLK_DOWN) { int id[6], n = ou_rows(id), *p = &ocus; *p = (*p + (k == SDLK_UP ? n - 1 : 1)) % n; adown = 0; aprog = 0; sv_msg[0] = 0; }
+                if ((k == SDLK_LEFT || k == SDLK_RIGHT) && ocsub && on_darkos && !fq_todo && !sv_busy()) {
+                    int r = ou_at();
+                    if (r == OU_CPU) fq_step(1, k == SDLK_RIGHT);
+                    else if (r == OU_GPU) fq_step(2, k == SDLK_RIGHT);
+                    else if (r == OU_RAM && fq_ram()) fq_step(3, k == SDLK_RIGHT);
+                    else if (r == OU_RAM && svs.ramoc == 1) { oc_want = k == SDLK_RIGHT; sv_msg[0] = 0; }
+                }   /* agli estremi ci si ferma */
+                if (k == SDLK_RETURN && !e.key.repeat && on_darkos && !zy_warn && ou_at() == OU_APPLY && !sv_busy()) {
+                    if (oc_want) { if (oc_batt_ok()) zy_warn = 1; }   /* richiede il riavvio: prima l'avviso */
+                    else if (oc_gpu600()) zy_warn = 1;
+                    else if (!svfake) fq_todo = fq_diff();
+                }
+                else if (k == SDLK_RETURN && !e.key.repeat && oc_hold() && !svfake && oc_batt_ok()) adown = SDL_GetTicks();
                 btver++;
             } else if (page == P_FREQ) {
                 if (k == SDLK_ESCAPE) { page = P_MENU; tab = 2; tsel[2] = 2; fq_msg[0] = 0; adown = 0; aprog = 0; }
                 if (k == SDLK_UP) { fqsel = (fqsel + fq_rows() - 1) % fq_rows(); fq_msg[0] = 0; adown = 0; aprog = 0; }
                 if (k == SDLK_DOWN) { fqsel = (fqsel + 1) % fq_rows(); fq_msg[0] = 0; adown = 0; aprog = 0; }
-                int kd = fq_kind(fqsel), w = kd == 3 ? 13 : kd == 2 ? 11 : 10;
-                if ((k == SDLK_LEFT || k == SDLK_RIGHT) && kd && !svfake && (!sv_pend || sv_pend == w)) {   /* i livelli del Turbo boost; una sola modifica in coda; agli estremi ci si ferma */
-                    int right = k == SDLK_RIGHT, moved = 0, high = 0; char a[32];
-                    if (kd == 1) {
-                        int cur = fq_lvl ? fq_lvl : svs.tlvl, i = 0; while (i < svs.tlvn - 1 && svs.tlv[i] != cur) i++;
-                        int j = right ? (i < svs.tlvn - 1 ? i + 1 : i) : (i > 0 ? i - 1 : 0);
-                        if (j != i) { fq_lvl = svs.tlv[j]; moved = 1; high = fq_lvl > 1416; snprintf(a, sizeof a, "turbo-level %d000", fq_lvl); }
-                    } else if (kd == 2) {
-                        int cur = fq_glvl ? fq_glvl : svs.glvl, to = right ? 600 : 520;
-                        if (to != cur) { fq_glvl = to; moved = 1; high = to == 600; snprintf(a, sizeof a, "turbo-gpu %d000000", to); }
-                    } else {
-                        int cur = fq_rlvl ? fq_rlvl : svs.rlvl, to = right ? 928 : 786;
-                        if (to != cur) { fq_rlvl = to; moved = 1; high = to == 928; snprintf(a, sizeof a, "turbo-ram %d000000", to); }
-                    }
-                    if (moved) { sv_gen++; sv_which = w; sv_msg[0] = 0; snprintf(fq_msg, sizeof fq_msg, "%s", high ? "More heat, it may freeze." : "");
-                        if (sv_state == 1) sv_pend = w; else sv_start(a, 1); }
-                }
                 if (k == SDLK_RETURN && !e.key.repeat) {
-                    if (fq_kind(fqsel)) snprintf(fq_msg, sizeof fq_msg, "Left/Right to change.");
-                    else if (fqsel != fq_rows() - 1) snprintf(fq_msg, sizeof fq_msg, "Read only for now.");
+                    if (fqsel < 3) fq_hint(fqsel);
                     else if (!svs.known) snprintf(fq_msg, sizeof fq_msg, "Checking...");
                     else if (svs.turbo == 5) snprintf(fq_msg, sizeof fq_msg, "This kernel has no turbo speed.");
                     else {
@@ -2636,7 +2729,13 @@ int main(int argc, char **argv) {
                     if (system(cmd)) {}
                     memset(&prev, 0xff, sizeof prev);
                 }
-                if (k == SDLK_ESCAPE && on_darkos && ledval != ledin) { ledval = ledin; apply_led(ledin); }
+                if (k == SDLK_RETURN && !e.key.repeat && zy_one()) {
+                    ledin = sel == 0; ledmsg[0] = 0;
+                    if (zy_led_save(ledin)) snprintf(ledmsg, sizeof ledmsg, "Could not save the color");
+                    else if (trig_taken[curcand]) snprintf(bri_orig[curcand], sizeof bri_orig[0], "%s", ledin ? "1" : "0");   /* uscendo resta il colore scelto */
+                    memset(&prev, 0xff, sizeof prev);
+                }
+                if (k == SDLK_ESCAPE && (on_darkos || zy_one()) && ledval != ledin) { ledval = ledin; apply_led(ledin); }
                 if (k == SDLK_ESCAPE) { led_restore(); page = P_MENU; sel = 0; }
                 int nsel = 2;
                 if (k == SDLK_UP) sel = (sel + nsel - 1) % nsel;
@@ -2658,7 +2757,7 @@ int main(int argc, char **argv) {
                     int r = tab_row(tab, tsel[tab]);
                     if (os_locked(tab, r)) {}
                     else if (tab == 0 && r == 0 && on_darkos) { ledmsg[0] = 0; if (led_darkos_enter()) { page = P_LEDCOLOR; sel = ledval ? 0 : 1; } }
-                    else if (tab == 0 && r == 0) { ledmsg[0] = 0; light_load(); if (!ledcombo) { page = P_LEDASK; sel = 0; } else if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; apply_led(1); } else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; } }
+                    else if (tab == 0 && r == 0) { ledmsg[0] = 0; light_load(); if (!ledcombo) { page = P_LEDASK; sel = 0; } else if (curcand >= 0) { page = P_LEDCOLOR; sel = 0; ledval = 1; if (zy_one()) { ledin = ledval = zy_led_red(); sel = !ledin; } apply_led(ledval); } else if (ncand) { curcand = 0; led_set(0, 1); page = P_LEDFIND; } }
                     else if (tab == 0 && r == 1) { page = P_WIFI; wfsel = 0; wf_msg[0] = 0; sv_last = 0; }
                     else if (tab == 0 && r == 2) { page = P_BT; btsel = 0; bt_msg[0] = 0; bt_known = 0; bt_refresh(); }
                     else if (tab == 0 && r == 3) { page = P_BATTERY; batsel = 0; batask = 0; batgraph = 0; bat_msg[0] = 0; bw_lastn = 0; }

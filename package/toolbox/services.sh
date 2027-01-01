@@ -20,6 +20,7 @@ now() { date +%s; }
 mtime() { stat -c %Y "$1" 2> /dev/null || stat -f %m "$1" 2> /dev/null || date -r "$1" +%s 2> /dev/null; }   # la consola (busybox) no tiene stat: date -r
 
 case "$1" in
+  zyoc) shift; exec sh "$(dirname "$0")/zyperos/oc.sh" "$@" ;;   # ZyperOS, Unlock frequencies
   check)
     bs=0
     # Bluetooth: bluetoothd + bluealsa + el chip (hci0); "want" = ZyperOS lo tiene encendido (BLUETOOTH=1 en boot.env)
@@ -125,6 +126,10 @@ case "$1" in
       [ "$(cat "$P/scaling_max_freq" 2> /dev/null || echo 0)" -ge "$lv" ] && fast=1
       l=; for f in 1416000 1464000 1512000; do grep -qw $f "$P/scaling_available_frequencies" 2> /dev/null && l="$l ${f%000}"; done
       echo "turbolvl=${lv%000}"; echo "turbolvls=${l# }"
+      # le velocita' di serie: turbo.sh le salva prima di accendersi; se non l'ha mai fatto, sono quelle di adesso
+      v=$(cat "$TB/base" 2> /dev/null || cat "$P/scaling_max_freq" 2> /dev/null); echo "cpubase=${v%000}"
+      v=$(cat "$TB/gpubase" 2> /dev/null || cat "${TB_GPU:-/sys/class/devfreq/ff400000.gpu}/max_freq" 2> /dev/null); echo "gpubase=${v%000000}"
+      v=$(cat "$TB/rambase" 2> /dev/null || cat "${TB_RAM:-/sys/class/devfreq/dmc}/max_freq" 2> /dev/null); echo "rambase=${v%000000}"
       G=${TB_GPU:-/sys/class/devfreq/ff400000.gpu}
       if grep -qw 520000000 "$G/available_frequencies" 2> /dev/null && grep -qw 600000000 "$G/available_frequencies"; then
         gl=$(cat "$TB/gpu" 2> /dev/null); [ "$gl" = 600000000 ] || gl=520000000; echo "gpulvl=${gl%000000}"

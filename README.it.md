@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-Test rapidi dell'hardware e un modo per cambiare la board o lo schermo della tua console **senza portare la scheda SD al computer**. Per le console con [ZyperOS](https://zyperos.com).
+Test rapidi dell'hardware e un modo per cambiare la board o lo schermo della tua console **senza portare la scheda SD al computer**. Per la R36S con [ZyperOS](https://zyperos.com) o dArkOS / dArkOSen.
 
 La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scuro, il tono dello sfondo e gli angoli che hai scelto.
 
@@ -21,6 +21,11 @@ La finestra ha lo stesso aspetto di ZyperOS: segue l'accent, il tema chiaro/scur
 | **Audio test** | Toni morbidi a sinistra, a destra, su entrambi gli altoparlanti, e una scala di frequenze. Volume basso, senza stressare le casse. |
 | **Screen test** | Tinte unite, sfumatura, barre colorate, griglia e scacchiera a un pixel. Possono cambiare da sole, in ordine o a caso (X), ogni 0,5, 1, 2, 5, 15 o 30 secondi (Su/Giù). |
 | **Buttons test** | Croce, A/B/X/Y, spalle, FN, Select/Start e i due stick con i loro valori. Tieni premuto B per uscire. |
+| **Benchmark** | Prove rapida, standard ed estesa di CPU, memoria e grafica, un Game test, grafici delle temperature e lo storico dei risultati. |
+| **Sensors** | Temperature e velocità dal vivo, con un registro che puoi lasciare attivo. |
+| **Wi-Fi** | Chip, driver e rete, scansione, passaggio alla rete conosciuta più forte e un controllo che ricollega. |
+| **Frequencies** | Velocità attuale di CPU, GPU e RAM (con A ognuna è spiegata) e il servizio Turbo boost. |
+| **Overclock** | Velocità oltre quelle di serie, applicate solo con **Apply** dopo un avviso. Solo per console con un dissipatore aggiunto. Cosa c'è dipende dal sistema e dalla console. |
 | **Change panel / board** | Elenca gli schermi e le board che le tue impostazioni di avvio possono usare (R36S V21 e V30/V22, R36XX, motore, RGB20S, R46H e i cloni). Le scelte che non corrispondono alla tua console sono in grigio. |
 | **Bluetooth** | Installa un driver Bluetooth per il chip USB (Realtek RTL8723BU), collega una cuffia e ne imposta la qualita' del suono (SBC, AAC, LDAC se la cuffia lo supporta). I tasti volume comandano la cuffia, anche dentro i port. |
 | **Battery** | Carica, stato, tensione, corrente e potenza, un grafico di tensione o carica (1 ora, 12 ore, 24 ore o dall'ultima carica completa; i buchi in cui la console era spenta sono tratteggiati) e un interruttore che registra la batteria ogni minuto anche a Toolbox chiusa (lo stesso registro di Pulso 36; il CSV non viene mai cancellato). |
@@ -60,9 +65,19 @@ Toolbox modifica solo le righe `zy_*` di `r36s-boot.txt` nella partizione di boo
 
 **Dallo R36S Store** (consigliato): apri lo store sulla console e installa *Toolbox*.
 
-**A mano:** scarica `toolbox-1.4.7.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.4.7), scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
+**A mano:** scarica `toolbox-1.5.0.zip` dalla [release](https://github.com/JostenSyon/toolbox/releases/tag/v1.5.0). Su ZyperOS scompattalo in `Roms/Ports` sulla SD (ottieni `Toolbox.sh` e la cartella `toolbox`) e aggiorna la lista dei giochi.
 
-Solo ZyperOS: altrove il launcher dice solo "Toolbox needs ZyperOS". Fatto e provato su una R36S; sugli altri dispositivi ZyperOS dovrebbe funzionare ma non e' stato provato.
+Su dArkOS / dArkOSen scompattalo in `/roms/tools` e aprilo da **Options > Tools**.
+
+Fatto e provato su una sola R36S, con ZyperOS e dArkOSen; altri dispositivi e sistemi non sono stati provati.
+
+### Su dArkOS / dArkOSen
+
+*Change panel*, *Change board* e *Autostart* non ci sono. Turbo boost, Wi-Fi roam e watch e i registri di sensori e batteria girano come servizi systemd. Overclock può aggiungere il gradino RAM 928 MHz: scrive il file della board sulla partizione di boot e ne tiene una copia (*Restore original*).
+
+## Overclock: da leggere prima
+
+Le velocità più alte chiedono un raffreddamento migliore di quello di serie, e non tutti i chip le reggono: la console può bloccarsi o non avviarsi. Lo usi a tuo rischio. Su ZyperOS la copia del file di avvio è `r36s-boot.txt.pre-oc`; su dArkOS è il `.dtb.bak` accanto al file della board, e `TOOLBOX-RESTORE.txt` sulla partizione di boot spiega come rimetterlo.
 
 Le tue scelte (colori del LED, stile dell'icona) stanno in `toolbox/toolbox.cfg`.
 
@@ -98,7 +113,7 @@ Il driver Bluetooth include BlueZ, bluealsa (con fdk-aac e LDAC) e un `portkeys`
 
 ## Link
 
-- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.4.7>
+- Release: <https://github.com/JostenSyon/toolbox/releases/tag/v1.5.0>
 - R36S Store: <https://github.com/JostenSyon/r36s-store>
 
 ## Licenza

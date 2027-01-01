@@ -550,6 +550,15 @@ static void bench_deg(char *d, int n, int t) { if (t < 0) snprintf(d, n, "n/a");
 /* la scena della demo, disegnata da noi: posizioni che dipendono solo dal tempo, quindi sempre uguale a parita' di schermo */
 #define DEMO_SPRITES 420
 static SDL_Texture *demo_tex = NULL;
+/* Nelle prove grafiche non si aspetta lo schermo: lo si chiede al disegnatore (SDL >= 2.0.18), non solo a OpenGL */
+static void bench_vsync(int on) {
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+    int rc = SDL_RenderSetVSync(R, on);
+    fprintf(stderr, "vsync %s: %s\n", on ? "on" : "off", rc ? SDL_GetError() : "ok");
+    if (!rc) return;
+#endif
+    SDL_GL_SetSwapInterval(on);
+}
 static int bench_demo_on(void) { return bn_th != NULL && (bn.phase == 6 || bn.gm >= 2); }
 static void demo_make(void) {   /* un anello morbido, bianco: il colore lo da' la modulazione */
     static Uint32 px[128 * 128];

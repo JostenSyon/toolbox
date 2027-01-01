@@ -24,6 +24,9 @@ entries.append(("toolbox/services.sh", "package/toolbox/services.sh", 0o755))
 entries.append(("toolbox/startup.sh", "package/toolbox/startup.sh", 0o755))
 for f in ("wpa_cli", "unit.sh", "registro.sh", "led.sh", "bt.sh", "ramoc.sh"):   # solo dArkOSen
     entries.append(("toolbox/darkos/" + f, "package/toolbox/darkos/" + f, 0o755))
+entries.append(("toolbox/zyperos/oc.sh", "package/toolbox/zyperos/oc.sh", 0o755))   # solo ZyperOS: Unlock frequencies
+for f in sorted(os.listdir("package/toolbox/zyperos/oc")):
+    entries.append(("toolbox/zyperos/oc/" + f, "package/toolbox/zyperos/oc/" + f, 0o644))
 entries.append(("toolbox/bt/bt.sh", "package/toolbox/bt/bt.sh", 0o755))
 entries.append(("toolbox/bt/kernel.sha256", "package/toolbox/bt/kernel.sha256", 0o644))
 entries.append(("toolbox/bt/kcheck.py", "package/toolbox/bt/kcheck.py", 0o644))
