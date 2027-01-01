@@ -3,6 +3,8 @@
 # Uso: bt.sh status | install | uninstall | start | stop
 # Tutto sta sulla SD (nessun file di sistema viene toccato, la root e' in sola lettura): si toglie con "uninstall".
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# dArkOS e derivati: il chip e bluetoothd sono del sistema, lo script e' un altro (stessi comandi, stesse risposte)
+[ "$TOOLBOX_OS" = darkos ] && exec sh "$HERE/../darkos/bt.sh" "$@"
 SRC="$HERE/payload"                                   # i file da installare (viaggiano con l'app)
 KEEP=${BT_KEEP:-/mnt/SDCARD/.userdata/r36s/bluetooth-pairings.img}   # copia degli abbinamenti, fuori dalla cartella del driver
 DEST=${BT_DEST:-/mnt/SDCARD/.userdata/r36s/bluetooth}             # dove vive il driver installato

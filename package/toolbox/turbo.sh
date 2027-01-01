@@ -3,7 +3,7 @@
 # poi il governor in base al carico. Sopra HOT gradi lo mette in pausa, sotto COOL lo riaccende (senza dissipatore
 # il kernel rallenta da solo a 85 C: noi ci fermiamo prima). All'avvio aspetta BOOT_WAIT secondi: se il turbo
 # desse problemi, c'e' il tempo di spegnerlo.
-#   turbo.sh install | remove | status | start | stop | boot
+#   turbo.sh install | remove | status | start | stop | boot | level KHZ (solo dArkOSen)
 # install copia questo script in $USERDATA_PATH/toolbox-turbo e lo aggancia all'avvio con il gancho comune boot.d.
 APP=$(cd "$(dirname "$0")" && pwd)
 if [ -z "$USERDATA_PATH" ]; then
@@ -23,9 +23,33 @@ HOT=84
 COOL=78
 BOOT_WAIT=${TB_BOOT_WAIT:-30}
 STEP=${TB_STEP:-5}
+# dArkOSen: niente file "boost"; il turbo alza scaling_max_freq a FAST (il kernel lo tiene a 1296 MHz) e lo tiene systemd.
+# Il livello si sceglie fra quelli qui sotto (turbo.sh level). Un limite gia' piu' alto non viene mai abbassato.
+LEVELS="1416000 1464000 1512000"
+FAST=$(cat "$D/level" 2> /dev/null)
+case " $LEVELS " in *" ${FAST:-x} "*) ;; *) FAST=1416000 ;; esac
+POL=$(dirname "$BOOST")/policy0
+BASE=$D/base
+UNIT=toolbox-turbo.service
+darkos() { [ "$TOOLBOX_OS" = darkos ]; }
+can() {
+  darkos || { [ -w "$BOOST" ]; return; }
+  [ -w "$POL/scaling_max_freq" ] && grep -qw "$FAST" "$POL/scaling_available_frequencies" 2> /dev/null
+}
 
 running() { p=$(cat "$PID" 2> /dev/null); [ -n "$p" ] && kill -0 "$p" 2> /dev/null && { [ ! -r "/proc/$p/cmdline" ] || grep -q turbo "/proc/$p/cmdline"; }; }
 boost() {
+  if darkos; then
+    can || return 0
+    # 1 = turbo, 0 = pausa per il caldo (mai sopra 1296), off = si rimette il limite di prima
+    b=$(cat "$BASE" 2> /dev/null)
+    case $1 in
+      1) v=$FAST; [ "${b:-0}" -gt "$v" ] && v=$b ;;
+      0) v=${b:-1296000}; [ "$v" -gt 1296000 ] && v=1296000 ;;
+      *) v=$b ;;
+    esac
+    [ -n "$v" ] && echo "$v" > "$POL/scaling_max_freq"; return 0
+  fi
   [ -w "$BOOST" ] || return 0
   echo "$1" > "$BOOST"
   # spegnere il boost non basta: il limite puo' restare a quello del turbo, quindi si scrive anche scaling_max_freq
@@ -38,7 +62,7 @@ boost() {
   return 0
 }
 # -9: avviato dal Toolbox, il servizio eredita SIGTERM bloccato e un kill normale non lo ferma
-stop() { running && kill -9 "$(cat "$PID")" 2> /dev/null; rm -f "$PID"; boost 0; }
+stop() { darkos && [ -f "$UNITF" ] && systemctl stop "$UNIT" > /dev/null 2>&1; running && kill -9 "$(cat "$PID")" 2> /dev/null; rm -f "$PID"; if darkos; then boost off; else boost 0; fi; }
 log() {
   echo "$(date '+%F %T') $*" >> "$LOG"
   n=$(wc -l < "$LOG" 2> /dev/null); [ "$n" -gt 200 ] && tail -n 200 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
@@ -46,6 +70,8 @@ log() {
 deg() { t=$(cat "$TEMP" 2> /dev/null); case "$t" in [0-9]*) echo $((t / 1000)) ;; *) echo 999 ;; esac; }   # senza sensore: come se fosse caldo
 loop() {
   [ "$1" = boot ] && sleep "$BOOT_WAIT"
+  # all'accensione il limite e' quello del sistema: e' quello da rimettere
+  [ "$1" = boot ] && darkos && { c=$(cat "$POL/scaling_max_freq" 2> /dev/null); [ "${c:-0}" -gt 0 ] && echo "$c" > "$BASE"; }
   state=new
   while [ -f "$ON" ] && [ "$(cat "$PID" 2> /dev/null)" = "$$" ]; do   # una copia sola: se il file del PID e' di un'altra, esce
     t=$(deg)
@@ -59,34 +85,56 @@ loop() {
 }
 start() {
   [ -f "$CTL" ] || return 1
-  [ -w "$BOOST" ] || return 1
+  can || return 1
   running && return 0
   : > "$ON"
+  if darkos; then unit_start; return; fi
   if command -v setsid > /dev/null 2>&1; then setsid sh "$CTL" run "$1" > /dev/null 2>&1 < /dev/null &
   else nohup sh "$CTL" run "$1" > /dev/null 2>&1 < /dev/null & fi
   echo $! > "$PID"
 }
+darkos && [ -f "$APP/darkos/unit.sh" ] && . "$APP/darkos/unit.sh"
 case "$1" in
   status)
     [ -f "$ON" ] && echo "installed=yes" || echo "installed=no"
     running && echo "running=yes" || echo "running=no"; echo "dir=$D"; exit 0 ;;
-  run) echo $$ > "$PID"; loop "$2" ;;
+  run)
+    echo $$ > "$PID"; b=$2
+    # systemd lo lancia senza argomenti: nei primi due minuti dall'accensione vale come "boot" (si aspetta)
+    darkos && [ "$(cut -d. -f1 /proc/uptime 2> /dev/null || echo 999)" -lt 120 ] 2> /dev/null && b=boot
+    loop "$b" ;;
   start) start || { echo "the turbo service did not start"; exit 1; } ;;
   stop) stop ;;
   boot) [ -f "$ON" ] && start boot; exit 0 ;;
   install)
-    [ -w "$BOOST" ] || { echo "this kernel has no turbo"; exit 1; }
+    can || { echo "this kernel has no turbo"; exit 1; }
     mkdir -p "$D"
+    # il limite di adesso si legge prima di fermare, e solo se il turbo non e' gia' acceso
+    c=; darkos && [ ! -f "$ON" ] && c=$(cat "$POL/scaling_max_freq" 2> /dev/null)
+    [ "${c:-0}" -gt 0 ] && echo "$c" > "$BASE"
     stop
     cp "$APP/turbo.sh" "$CTL.new" && chmod 755 "$CTL.new" && mv "$CTL.new" "$CTL" || { rm -f "$CTL.new"; echo "could not copy the turbo files"; exit 1; }
     boot=ok
+    if darkos; then
+      unit_write "Toolbox CPU turbo" > /dev/null 2>&1 || boot=no
+      start || { echo "the turbo service did not start"; exit 1; }
+      echo "installed boot=$boot"; exit 0
+    fi
     [ -f "$HOOK" ] || { mkdir -p "$USERDATA_PATH"; cp "$APP/battery/boot-hook.sh" "$HOOK.new" && chmod 755 "$HOOK.new" && mv "$HOOK.new" "$HOOK"; }
     { printf '#!/bin/sh\n# Toolbox: turbo CPU\n'; printf 'D=${USERDATA_PATH:-%s}\n' "$USERDATA_PATH"; printf '[ -f "$D/toolbox-turbo/turbo.sh" ] && sh "$D/toolbox-turbo/turbo.sh" boot\n'; } > "$D/boot-d.sh"
     sh "$HOOK" add toolbox-turbo "$D/boot-d.sh" > /dev/null 2>&1 || boot=no; rm -f "$D/boot-d.sh"
     start || { echo "the turbo service did not start"; exit 1; }
     echo "installed boot=$boot" ;;
+  level)
+    darkos || exit 2
+    case " $LEVELS " in *" $2 "*) ;; *) echo "unknown level"; exit 1 ;; esac
+    grep -qw "$2" "$POL/scaling_available_frequencies" 2> /dev/null || { echo "this kernel has no such speed"; exit 1; }
+    mkdir -p "$D" && echo "$2" > "$D/level" || exit 1
+    [ -f "$ON" ] && { sh "$APP/turbo.sh" install > /dev/null 2>&1 || exit 1; }
+    echo "level=$2" ;;
   remove)
     stop
+    darkos && unit_remove
     sh "$HOOK" remove toolbox-turbo > /dev/null 2>&1
     rm -f "$CTL" "$ON"
     echo "removed" ;;

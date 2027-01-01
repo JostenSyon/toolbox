@@ -29,6 +29,55 @@ deploy() {
   done
   return 0
 }
+# dArkOSen: lo stesso registro, tenuto da systemd col nome di Pulso 36 (pulso36-registro.service: una sola copia in console).
+# Al posto di pulso36-registro-sd va darkos/registro.sh, cosi' battery.sh e services.sh non cambiano.
+UNITF=${TH_UNITDIR:-/etc/systemd/system}/pulso36-registro.service
+darkos_install() {
+  [ -f "$SRC/pulso36-registro" ] && [ -f "$APP/darkos/registro.sh" ] || { echo "the log files are missing"; exit 3; }
+  mkdir -p "$UD" && cp "$SRC/pulso36-registro" "$UD/pulso36-registro" && cp "$APP/darkos/registro.sh" "$CTL" || { echo "could not copy the log files"; exit 1; }
+  dir=
+  [ -f "$UNITF" ] && dir=$(sed -n 's/^DIR=//p' "${TB_ETC:-/etc}/default/pulso36-registro" 2> /dev/null | tail -1)   # messo da Pulso 36: la sua cartella
+  [ -n "$dir" ] || dir=$(sed -n 's/^DIR=//p' "$UD/registro.conf" 2> /dev/null | tail -1)
+  if [ -z "$dir" ]; then
+    PP=${PULSO_PORTS:-/roms/ports}/pulso36
+    if [ -d "$PP" ]; then dir=$PP/conf/registro; else dir=$UD/registro; fi
+  fi
+  mkdir -p "$dir" && printf 'DIR=%s\n' "$dir" > "$UD/registro.conf" || { echo "could not write the settings"; exit 1; }
+  : > "$UD/registro.on"
+  if [ ! -f "$UNITF" ]; then
+    cat > "$UNITF.new" <<EOF2 && mv "$UNITF.new" "$UNITF" || { echo "could not write the service"; exit 1; }
+[Unit]
+Description=Toolbox battery log
+RequiresMountsFor="$UD"
+
+[Service]
+Environment="PULSO_REGISTRO_CONF=$UD/registro.conf"
+ExecStart=/bin/bash "$UD/pulso36-registro"
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF2
+  fi
+  systemctl daemon-reload > /dev/null 2>&1
+  boot=ok; systemctl enable pulso36-registro.service > /dev/null 2>&1 || boot=no
+  systemctl restart pulso36-registro.service > /dev/null 2>&1 || { echo "the log did not start"; exit 1; }
+  echo "installed boot=$boot"
+}
+darkos_remove() {
+  systemctl disable --now pulso36-registro.service > /dev/null 2>&1
+  rm -f "$UNITF"; systemctl daemon-reload > /dev/null 2>&1
+  rm -f "$UD/registro.conf" "$UD/registro.on" "$UD/pulso36-registro" "$CTL"
+  [ -f "$CTL" ] || [ -f "$UNITF" ] && { echo "could not remove the log files"; exit 1; }
+  echo "removed"
+}
+if [ "$TOOLBOX_OS" = darkos ]; then
+  case "$1" in
+    install) darkos_install; exit 0 ;;
+    remove) darkos_remove; exit 0 ;;
+  esac
+fi
 case "$1" in
   status)
     [ -f "$CTL" ] && [ -f "$UD/registro.conf" ] && echo "installed=yes" || echo "installed=no"

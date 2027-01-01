@@ -12,17 +12,29 @@ export USERDATA_PATH
 UD=${PULSO_UD:-$USERDATA_PATH/pulso36}
 BTD=$USERDATA_PATH/bluetooth
 up() { [ -n "$(pidof "$1" 2> /dev/null)" ]; }
+# console appena accesa: i servizi non hanno ancora scritto o non sono ancora partiti, non sono "bloccati"
+# dArkOS: SSH e' il servizio ssh/sshd di systemd (anche solo in ascolto con ssh.socket), non solo il processo
+ssh_on() { up sshd || up sshd-session || up dropbear && return 0; for s in ssh sshd ssh.socket; do systemctl is-active --quiet $s 2> /dev/null && return 0; done; return 1; }
+just_booted() { u=$(cut -d. -f1 "${SV_UPTIME:-/proc/uptime}" 2> /dev/null); [ "${u:-9999}" -lt 180 ]; }
 now() { date +%s; }
 mtime() { stat -c %Y "$1" 2> /dev/null || stat -f %m "$1" 2> /dev/null || date -r "$1" +%s 2> /dev/null; }   # la consola (busybox) no tiene stat: date -r
 
 case "$1" in
   check)
+    bs=0
     # Bluetooth: bluetoothd + bluealsa + el chip (hci0); "want" = ZyperOS lo tiene encendido (BLUETOOTH=1 en boot.env)
-    if [ ! -x "$BTD/bin/bluetoothd" ]; then echo "bt=none"
+    if [ "$TOOLBOX_OS" = darkos ]; then   # i servizi di darkos/bt.sh
+      if [ ! -f "${BT_LIB:-/usr/local/lib/toolbox-bt}/installed" ]; then echo "bt=none"
+      elif systemctl is-active --quiet bluetooth && systemctl is-active --quiet toolbox-bluealsa; then echo "bt=running"
+      elif systemctl is-active --quiet toolbox-bluealsa; then echo "bt=partial"
+      else bs=1; echo "bt=stopped"; fi
+    elif [ ! -x "$BTD/bin/bluetoothd" ]; then echo "bt=none"
     elif up bluetoothd && up bluealsa && [ -d /sys/class/bluetooth/hci0 -o -n "$SV_FAKE_HCI" ]; then echo "bt=running"
     elif up bluetoothd || up bluealsa; then echo "bt=partial"
-    else echo "bt=stopped"; fi
-    grep -qE "^BLUETOOTH=('1'|1)$" "$USERDATA_PATH/boot.env" 2> /dev/null && echo "btwant=1" || echo "btwant=0"
+    else bs=1; echo "bt=stopped"; fi
+    if [ "$TOOLBOX_OS" = darkos ]; then systemctl is-enabled --quiet toolbox-bluealsa 2> /dev/null && echo "btwant=1" || echo "btwant=0"
+    else grep -qE "^BLUETOOTH=('1'|1)$" "$USERDATA_PATH/boot.env" 2> /dev/null && echo "btwant=1" || echo "btwant=0"; fi
+    [ "$bs" = 1 ] && just_booted && echo "bt=starting"   # la pagina lo mostra solo se e' acceso
     # registro de bateria: el proceso (pulso36-registro-sd status) y la ultima linea del CSV (el archivo se toca cada minuto)
     if [ ! -f "$UD/pulso36-registro-sd" ] || [ ! -f "$UD/registro.conf" ]; then echo "reg=none"
     else
@@ -32,8 +44,8 @@ case "$1" in
         if [ -n "$f" ]; then m=$(mtime "$f"); if [ -n "$m" ]; then age=$(( $(now) - m )); [ "$age" -lt 0 ] && age=0; else age=99999; fi; else age=99999; fi
         # primer minuto: el registro escribe su primera linea a los 60 s; sesion.txt (la escribe al arrancar) dice cuando empezo
         boot=0; ses=$(mtime "$dir/sesion.txt"); [ -n "$ses" ] && [ "$(( $(now) - ses ))" -ge 0 ] && [ "$(( $(now) - ses ))" -lt 150 ] && boot=1
-        echo "regage=$age"; if [ "$age" -le 90 ]; then echo "reg=running"; elif [ "$boot" = 1 ] && [ "$(sed -n 1p "$dir/sesion.txt" 2> /dev/null)" = encendida ]; then echo "reg=booting"; else echo "reg=stuck"; fi
-      elif [ "$want" = 1 ]; then echo "reg=dead"; else echo "reg=off"; fi
+        echo "regage=$age"; if [ "$age" -le 90 ]; then echo "reg=running"; elif [ "$boot" = 1 ] && [ "$(sed -n 1p "$dir/sesion.txt" 2> /dev/null)" = encendida ]; then echo "reg=booting"; elif just_booted; then echo "reg=booting"; else echo "reg=stuck"; fi
+      elif [ "$want" = 1 ]; then if just_booted; then echo "reg=booting"; else echo "reg=dead"; fi; else echo "reg=off"; fi
     fi
     # Wi-Fi: estado detallado (la pagina lo muestra bajo Bluetooth) y servicio roam propio
     WRD=$USERDATA_PATH/toolbox-wifi-roam
@@ -90,16 +102,36 @@ case "$1" in
       wl=$(tail -1 "$WWD/watch.log" 2> /dev/null); [ -n "$wl" ] && echo "watchlog=$wl"
     else echo "watch=none"; fi
     # servicios nativos de ZyperOS (los comprobo la sesion principal en la consola)
-    for p in wpa_supplicant hwdog jackswitch dropbear; do up $p && echo "sys_$p=1" || echo "sys_$p=0"; done
+    if [ "$TOOLBOX_OS" = darkos ]; then   # servizi di sistema: stesse chiavi di ZyperOS, il posto dei suoi demoni lo prendono NetworkManager e i tasti (ogage)
+      systemctl is-active --quiet NetworkManager 2> /dev/null && echo "sys_hwdog=1"
+      up ogage && echo "sys_jackswitch=1"
+      up smbd && echo "sys_samba=1"
+      up filebrowser && echo "sys_filebrowser=1"
+      systemctl is-enabled --quiet remote-autostart 2> /dev/null && echo "remoteboot=1"
+      set -- wpa_supplicant dropbear
+    else set -- wpa_supplicant hwdog jackswitch dropbear; fi
+    for p; do
+      if [ "$p" = dropbear ] && [ "$TOOLBOX_OS" = darkos ]; then ssh_on && echo "sys_$p=1" || echo "sys_$p=0"; else up $p && echo "sys_$p=1" || echo "sys_$p=0"; fi
+    done
     grep -q '^/dev/zram0 ' "${SV_SWAPS:-/proc/swaps}" 2> /dev/null && echo "sys_zram=1" || echo "sys_zram=0"
     # Turbo CPU (turbo.sh): off|on|cooling|starting|stopped|none
     TB=$USERDATA_PATH/toolbox-turbo
     B=${TB_BOOST:-/sys/devices/system/cpu/cpufreq/boost}
     p=$(cat "${TB_PID:-/tmp/toolbox-turbo.pid}" 2> /dev/null)
-    if [ ! -f "$B" ]; then echo turbo=none
+    if [ "$TOOLBOX_OS" = darkos ]; then   # niente boost: conta il limite in scaling_max_freq (turbo.sh)
+      P=$(dirname "$B")/policy0; has=0; fast=0
+      grep -qw 1416000 "$P/scaling_available_frequencies" 2> /dev/null && has=1
+      lv=$(cat "$TB/level" 2> /dev/null); case $lv in 1416000|1464000|1512000) ;; *) lv=1416000 ;; esac
+      [ "$(cat "$P/scaling_max_freq" 2> /dev/null || echo 0)" -ge "$lv" ] && fast=1
+      l=; for f in 1416000 1464000 1512000; do grep -qw $f "$P/scaling_available_frequencies" 2> /dev/null && l="$l ${f%000}"; done
+      echo "turbolvl=${lv%000}"; echo "turbolvls=${l# }"
+    else
+      has=0; [ -f "$B" ] && has=1; fast=0; [ "$(cat "$B" 2> /dev/null)" = 1 ] && fast=1
+    fi
+    if [ "$has" = 0 ]; then echo turbo=none
     elif [ ! -f "$TB/on" ]; then echo turbo=off
-    elif [ -z "$p" ] || ! kill -0 "$p" 2> /dev/null; then echo turbo=stopped
-    elif [ "$(cat "$B")" = 1 ]; then echo turbo=on
+    elif [ -z "$p" ] || ! kill -0 "$p" 2> /dev/null; then if just_booted; then echo turbo=starting; else echo turbo=stopped; fi
+    elif [ "$fast" = 1 ]; then echo turbo=on
     elif tail -n 1 "$TB/turbo.log" 2> /dev/null | grep -qE 'paused|turbo hot'; then echo turbo=cooling
     else echo turbo=starting; fi
     exit 0
@@ -108,14 +140,16 @@ case "$1" in
     case "$2" in
       bt) [ -f "$APP/bt/bt.sh" ] || exit 3; sh "$APP/bt/bt.sh" stop > /dev/null 2>&1; sh "$APP/bt/bt.sh" start > /dev/null 2>&1; exit $? ;;
       reg) [ -f "$UD/pulso36-registro-sd" ] || exit 3; sh "$UD/pulso36-registro-sd" stop > /dev/null 2>&1; sh "$UD/pulso36-registro-sd" start > /dev/null 2>&1; exit $? ;;
-      roam) WRD=$USERDATA_PATH/toolbox-wifi-roam; [ -f "$WRD/wifi-roam.sh" ] || exit 3; sh "$WRD/wifi-roam.sh" stop > /dev/null 2>&1; sh "$WRD/wifi-roam.sh" start > /dev/null 2>&1 && echo "Wi-Fi roam restarted." || exit 1 ;;
-      watch) WWD=$USERDATA_PATH/toolbox-wifi-watch; [ -f "$WWD/wifi-watch.sh" ] || exit 3; sh "$WWD/wifi-watch.sh" stop > /dev/null 2>&1; sh "$WWD/wifi-watch.sh" start > /dev/null 2>&1 && echo "Wi-Fi watch restarted." || exit 1 ;;
-      turbo) [ -f "$USERDATA_PATH/toolbox-turbo/on" ] || exit 3; sh "$APP/turbo.sh" install > /dev/null 2>&1 && echo "Turbo CPU restarted." || exit 1 ;;   # install: ricopia lo script e riparte
+      roam) WRD=$USERDATA_PATH/toolbox-wifi-roam; [ -f "$WRD/wifi-roam.sh" ] || exit 3; R=$WRD/wifi-roam.sh; [ "$TOOLBOX_OS" = darkos ] && R=$APP/wifi-roam.sh; sh "$R" stop > /dev/null 2>&1; sh "$R" start > /dev/null 2>&1 && echo "Wi-Fi roam restarted." || exit 1 ;;
+      watch) WWD=$USERDATA_PATH/toolbox-wifi-watch; [ -f "$WWD/wifi-watch.sh" ] || exit 3; R=$WWD/wifi-watch.sh; [ "$TOOLBOX_OS" = darkos ] && R=$APP/wifi-watch.sh; sh "$R" stop > /dev/null 2>&1; sh "$R" start > /dev/null 2>&1 && echo "Wi-Fi watch restarted." || exit 1 ;;
+      turbo) [ -f "$USERDATA_PATH/toolbox-turbo/on" ] || exit 3; sh "$APP/turbo.sh" install > /dev/null 2>&1 && echo "Turbo boost restarted." || exit 1 ;;   # install: ricopia lo script e riparte
       *) exit 2 ;;
     esac ;;
+  turbo-level)
+    sh "$APP/turbo.sh" level "$2" > /dev/null 2>&1 || exit 3; printf 'Turbo boost up to %s MHz.\n' "${2%000}" ;;
   turbo-toggle)
-    if [ -f "$USERDATA_PATH/toolbox-turbo/on" ]; then sh "$APP/turbo.sh" remove > /dev/null 2>&1 || exit 3; printf 'Turbo off.\nNormal CPU speed again.\n'
-    else sh "$APP/turbo.sh" install > /dev/null 2>&1 || exit 3; printf 'Turbo on.\nIt starts with the console.\n'; fi ;;
+    if [ -f "$USERDATA_PATH/toolbox-turbo/on" ]; then sh "$APP/turbo.sh" remove > /dev/null 2>&1 || exit 3; printf 'Turbo boost off.\nNormal CPU speed again.\n'
+    else sh "$APP/turbo.sh" install > /dev/null 2>&1 || exit 3; printf 'Turbo boost on.\nIt starts with the console.\n'; fi ;;
   wifiscan)
     command -v wpa_cli > /dev/null 2>&1 || exit 3
     wpa_cli -i wlan0 scan > /dev/null 2>&1; sleep 3
