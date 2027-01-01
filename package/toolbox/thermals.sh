@@ -20,10 +20,31 @@ DHEAD=epoch,cpu_mC,gpu_mC,cpu_mhz,max_mhz,boost,gpu_mhz,ram_mhz,load1,governor
 PID=${TH_PID:-/tmp/toolbox-thermals.pid}
 HOOK=$USERDATA_PATH/boot-hook.sh
 S=${TOOLBOX_SYSROOT:-}
+# dArkOSen (TOOLBOX_OS=darkos, da Toolbox.sh): niente boot.d, lo tiene systemd. Prove: TH_UNITDIR e un systemctl finto nel PATH.
+UNIT=toolbox-thermals.service
+UNITF=${TH_UNITDIR:-/etc/systemd/system}/$UNIT
+darkos() { [ "$TOOLBOX_OS" = darkos ]; }
+unit_write() {
+  cat > "$UNITF.new" <<EOF2 && mv "$UNITF.new" "$UNITF" && systemctl daemon-reload && systemctl enable --no-reload "$UNIT"
+[Unit]
+Description=Toolbox temperature log
+RequiresMountsFor="$D"
+
+[Service]
+Environment="USERDATA_PATH=$USERDATA_PATH" TOOLBOX_OS=darkos
+ExecStart=/bin/sh "$CTL" run
+Nice=10
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF2
+}
 
 running() { p=$(cat "$PID" 2> /dev/null); [ -n "$p" ] && kill -0 "$p" 2> /dev/null && { [ ! -r "/proc/$p/cmdline" ] || grep -q thermals "/proc/$p/cmdline"; }; }
 # -9: avviato dal Toolbox, il servizio eredita SIGTERM bloccato e un kill normale non lo ferma
-stop() { running && kill -9 "$(cat "$PID")" 2> /dev/null; rm -f "$PID"; }
+stop() { darkos && [ -f "$UNITF" ] && systemctl stop "$UNIT" > /dev/null 2>&1; running && kill -9 "$(cat "$PID")" 2> /dev/null; rm -f "$PID"; }
 zone() {   # $1 = cpu | gpu: il file temp della zona che si chiama cosi' (per la cpu va bene anche soc; se manca, la prima)
   for z in "$S"/sys/class/thermal/thermal_zone*; do
     case "$(cat "$z/type" 2> /dev/null)" in
@@ -74,6 +95,11 @@ start() {
   [ -f "$CTL" ] || return 1
   running && return 0
   : > "$ON"
+  if darkos; then   # il PID lo scrive 'run': si aspetta al massimo 3 s
+    systemctl start "$UNIT" > /dev/null 2>&1 || return 1
+    for i in 1 2 3; do running && return 0; sleep 1; done
+    return 1
+  fi
   if command -v setsid > /dev/null 2>&1; then setsid sh "$CTL" run > /dev/null 2>&1 < /dev/null &
   else nohup sh "$CTL" run > /dev/null 2>&1 < /dev/null & fi
   echo $! > "$PID"
@@ -101,6 +127,11 @@ case "$1" in
     stop
     cp "$APP/thermals.sh" "$CTL.new" && chmod 755 "$CTL.new" && mv "$CTL.new" "$CTL" || { rm -f "$CTL.new"; echo "could not copy the log files"; exit 1; }
     boot=ok
+    if darkos; then
+      unit_write > /dev/null 2>&1 || boot=no
+      start || { echo "the log did not start"; exit 1; }
+      echo "installed boot=$boot"; exit 0
+    fi
     [ -f "$HOOK" ] || { cp "$APP/battery/boot-hook.sh" "$HOOK.new" && chmod 755 "$HOOK.new" && mv "$HOOK.new" "$HOOK"; }
     { printf '#!/bin/sh\n# Toolbox: registro temperature\n'; printf 'D=${USERDATA_PATH:-%s}\n' "$USERDATA_PATH"; printf '[ -f "$D/toolbox-thermals/thermals.sh" ] && sh "$D/toolbox-thermals/thermals.sh" boot\n'; } > "$D/boot-d.sh"
     sh "$HOOK" add toolbox-thermals "$D/boot-d.sh" > /dev/null 2>&1 || boot=no; rm -f "$D/boot-d.sh"
@@ -108,6 +139,7 @@ case "$1" in
     echo "installed boot=$boot" ;;
   remove)
     stop
+    if darkos && [ -f "$UNITF" ]; then systemctl disable "$UNIT" > /dev/null 2>&1; rm -f "$UNITF"; systemctl daemon-reload > /dev/null 2>&1; fi
     [ -f "$HOOK" ] && sh "$HOOK" remove toolbox-thermals > /dev/null 2>&1
     rm -f "$ON" "$CTL" "$DBG"
     [ -f "$CTL" ] && { echo "could not remove the log files"; exit 1; }

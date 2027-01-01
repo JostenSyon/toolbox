@@ -26,19 +26,30 @@ static void sn_check(void) {   /* mentre la pagina e' aperta: solo file, senza l
     snprintf(p, sizeof p, "%s/thermals.sh", sn_dir); sn_inst = access(p, R_OK) == 0;
     snprintf(p, sizeof p, "%s/thermals.csv", sn_dir); sn_has_log = access(p, R_OK) == 0;
 }
-static void sn_enter(void) { sn_sel = sn_ask = sn_graph = 0; sn_msg[0] = 0; sn_last = 0; sn_status(); sn_check(); }
+/* installa, spegni e debug in un thread: con systemd ci mettono secondi e la grafica non deve aspettare */
+static SDL_Thread *sn_th; static SDL_atomic_t sn_done; static int sn_busy = 0, sn_trc; static char sn_job[16], sn_tout[200];
+static int sn_thread(void *u) { (void)u; sn_trc = sn_script(sn_job, sn_tout, sizeof sn_tout); SDL_AtomicSet(&sn_done, 1); return 0; }
+static void sn_start(const char *job, const char *msg) {
+    if (sn_busy) return;
+    snprintf(sn_job, sizeof sn_job, "%s", job); snprintf(sn_msg, sizeof sn_msg, "%s", msg); sn_busy = 1; SDL_AtomicSet(&sn_done, 0);
+    sn_th = SDL_CreateThread(sn_thread, "sn", NULL); if (!sn_th) sn_thread(NULL);
+}
+static int sn_finish(void) {   /* dal ciclo principale: 1 quando il lavoro e' appena finito */
+    if (!sn_busy || !SDL_AtomicGet(&sn_done)) return 0;
+    if (sn_th) { SDL_WaitThread(sn_th, NULL); sn_th = NULL; }
+    sn_busy = 0; char *nl = strchr(sn_tout, '\n'); if (nl) *nl = 0;
+    sn_status(); sn_last = 0;
+    if (sn_trc != 0) snprintf(sn_msg, sizeof sn_msg, "%s", sn_tout);
+    else if (!strncmp(sn_job, "debug", 5)) snprintf(sn_msg, sizeof sn_msg, sn_debug ? "Saved in debug.csv, last 24 hours." : "Back to one reading a minute.");
+    else snprintf(sn_msg, sizeof sn_msg, !strcmp(sn_job, "remove") ? "Turned off. The data stays." : strstr(sn_tout, "boot=no") ? "Running, but not at startup." : "Installed. It starts with the console.");
+    return 1;
+}
+static void sn_enter(void) { sn_sel = sn_ask = sn_graph = 0; if (!sn_busy) sn_msg[0] = 0; sn_last = 0; sn_status(); sn_check(); }
 static void sn_action(void) {   /* dopo A tenuto */
-    char o[200]; int rc = sn_script(sn_ask == 2 ? "remove" : "install", o, sizeof o); char *nl = strchr(o, '\n'); if (nl) *nl = 0;
-    if (rc == 0) snprintf(sn_msg, sizeof sn_msg, sn_ask == 2 ? "Turned off. The data stays." : strstr(o, "boot=no") ? "Running, but not at startup." : "Installed. It starts with the console.");
-    else snprintf(sn_msg, sizeof sn_msg, "%s", o);
-    sn_ask = 0; sn_status();
+    if (sn_ask == 2) sn_start("remove", "Turning off..."); else sn_start("install", "Installing...");
+    sn_ask = 0;
 }
-static void sn_toggle_debug(void) {
-    char o[200]; int rc = sn_script(sn_debug ? "debug off" : "debug on", o, sizeof o); char *nl = strchr(o, '\n'); if (nl) *nl = 0;
-    sn_status();
-    if (rc != 0) snprintf(sn_msg, sizeof sn_msg, "%s", o);
-    else snprintf(sn_msg, sizeof sn_msg, sn_debug ? "Saved in debug.csv, last 24 hours." : "Back to one reading a minute.");
-}
+static void sn_toggle_debug(void) { sn_start(sn_debug ? "debug off" : "debug on", "Restarting the log..."); }
 static int sn_temp_of(const char *kind) {   /* gradi, -1 se la console non ha quella zona */
     for (int i = 0; i < 8; i++) {
         char p[300], t[40] = ""; snprintf(p, sizeof p, "%s/sys/class/thermal/thermal_zone%d/type", sysroot(), i);
@@ -90,6 +101,7 @@ static void sn_load(void) {   /* le righe del registro che stanno nell'intervall
     fclose(f);
 }
 static int sn_poll(void) {   /* dal ciclo principale: ogni 2 s valori e stato nuovi */
+    if (sn_finish()) return 1;
     if (page != P_SENSORS && page != P_SERVICES) return 0;
     Uint32 n = SDL_GetTicks(); if (sn_last && n - sn_last < 2000) return 0; sn_last = n;
     sn_check(); { static Uint32 at = 0; if (sn_graph && (!at || n - at >= 10000)) { at = n; sn_load(); } }
@@ -162,13 +174,13 @@ static void draw_sensors(void) {
     bench_mhz(val[2], 40, now->gpu); bench_mhz(val[3], 40, now->ram); dim[2] = !now->gpu; dim[3] = !now->ram;
     snprintf(val[4], 40, "%s", has ? "Open" : "no data"); dim[4] = !has;
     snprintf(val[5], 40, "%s", !sn_inst ? "Not installed" : sn_run ? "Running" : "Stopped"); dots[5] = !sn_inst ? SV_NONE : sn_run ? SV_GREEN : SV_RED;
+    if (sn_busy && strncmp(sn_job, "debug", 5)) { snprintf(val[5], 40, "%s", !strcmp(sn_job, "remove") ? "Turning off..." : "Installing..."); dots[5] = SV_NONE; }
     snprintf(val[6], 40, "%s", sn_inst && sn_debug ? "Debug, every 5 s" : "Every minute"); dim[6] = !sn_inst;
-    if (on_darkos) dim[5] = dim[6] = 1;
     for (int i = 0; i < 7; i++) vp[i] = val[i];
-    const char *act = on_darkos && sn_sel >= 5 ? "" : sn_sel == 5 ? (sn_inst ? "Turn off" : "Install") : sn_sel == 4 && has ? "Open" : sn_sel == 6 && sn_inst ? (sn_debug ? "Normal" : "Debug") : "";
+    const char *act = sn_busy && sn_sel >= 5 ? "" : sn_sel == 5 ? (sn_inst ? "Turn off" : "Install") : sn_sel == 4 && has ? "Open" : sn_sel == 6 && sn_inst ? (sn_debug ? "Normal" : "Debug") : "";
     list_keep = 1; list_dots = dots; list_bar = aprog;
     if (sn_ask) { list_f1 = sn_ask == 2 ? "Hold A to turn it off" : "Hold A to install"; list_f2 = "One reading a minute"; list_ha = "Hold"; list_hb = "Cancel"; }
-    else { list_f1 = sn_msg[0] ? sn_msg : on_darkos && sn_sel >= 5 ? ONLY_ZY : NULL; list_f2 = NULL; list_ha = act; list_hb = "Back"; }
+    else { list_f1 = sn_msg[0] ? sn_msg : NULL; list_f2 = NULL; list_ha = act; list_hb = "Back"; }
     list_panel("Sensors", 7, lab, vp, dim, sn_sel, &top, &bottom);
     list_keep = 0; list_dots = NULL; list_bar = 0; list_f1 = list_f2 = NULL;
 }
@@ -186,12 +198,11 @@ static void sensors_key(SDL_Keycode k, int repeat, Uint32 *adown) {
         else if (k == SDLK_RIGHT || k == SDLK_PAGEDOWN) { sn_range = (sn_range + 1) % 4; sn_load(); }
         return;
     }
-    if (k == SDLK_UP) { sn_sel = (sn_sel + 6) % 7; sn_msg[0] = 0; }
-    if (k == SDLK_DOWN) { sn_sel = (sn_sel + 1) % 7; sn_msg[0] = 0; }
-    if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 3; sn_msg[0] = 0; }
-    if (k == SDLK_RETURN && !repeat) {
+    if (k == SDLK_UP) { sn_sel = (sn_sel + 6) % 7; if (!sn_busy) sn_msg[0] = 0; }
+    if (k == SDLK_DOWN) { sn_sel = (sn_sel + 1) % 7; if (!sn_busy) sn_msg[0] = 0; }
+    if (k == SDLK_ESCAPE) { page = P_MENU; tsel[0] = 3; if (!sn_busy) sn_msg[0] = 0; }
+    if (k == SDLK_RETURN && !repeat && !(sn_busy && sn_sel >= 5)) {
         if (sn_sel == 4) { sn_graph = 1; sn_range = 0; sn_view = 0; sn_load(); }
-        else if (on_darkos && sn_sel >= 5) snprintf(sn_msg, sizeof sn_msg, ONLY_ZY);
         else if (sn_sel == 5) { sn_ask = sn_inst ? 2 : 1; *adown = 0; sn_msg[0] = 0; }
         else if (sn_sel == 6 && sn_inst) sn_toggle_debug();
     }
